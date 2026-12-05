@@ -191,14 +191,14 @@ jobs:
         run: pnpm install
 
       - name: Build and upload release assets
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           args: ${{ matrix.args }}
 
       # Installing needs admin rights, which managed machines often lack (#185).
@@ -237,3 +237,41 @@ jobs:
             echo "::error::AppRun hook pins GDK_BACKEND — forces XWayland on Wayland sessions (#126)"
             exit 1
           fi
+
+  verify-macos-updater:
+    needs: [create-release, build-tauri]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+
+      - name: Verify published macOS updater archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: |
+          cd "$(mktemp -d)"
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern latest.json
+          jq -e --arg version "$VERSION" '.version == $version' latest.json > /dev/null
+
+          archive_url=$(jq -er '.platforms["darwin-aarch64"].url | strings | select(length > 0)' latest.json)
+          signature=$(jq -er '.platforms["darwin-aarch64"].signature | strings | select(length > 0)' latest.json)
+          for target in darwin-aarch64 darwin-aarch64-app darwin-x86_64 darwin-x86_64-app; do
+            if ! jq -e --arg target "$target" --arg url "$archive_url" --arg signature "$signature" \
+              '.platforms[$target] | .url == $url and .signature == $signature' latest.json > /dev/null; then
+              echo "::error::macOS updater entry $target does not match the universal archive entry"
+              exit 1
+            fi
+          done
+
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            --header 'Accept: application/octet-stream' --output mermark.app.tar.gz "$archive_url"
+          printf '%s' "$signature" | base64 --decode > updater.minisig
+          jq -er '.plugins.updater.pubkey' "$GITHUB_WORKSPACE/src-tauri/tauri.conf.json" \
+            | base64 --decode > updater.pub
+          minisign -Vm mermark.app.tar.gz -p updater.pub -x updater.minisig
