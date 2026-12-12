@@ -22,3 +22,37 @@ test('a partial restore preserves the saved file list', async ({ page }) => {
 
   expect(await page.evaluate(() => localStorage.getItem('mermark-session'))).toBe(session);
 });
+
+test('a window opened by tab drag shows the document and preserves the main session', async ({ page }) => {
+  const detachedPath = '/docs/100% finished.md';
+  const mainSession = JSON.stringify({
+    panes: [{ tabs: [{ filePath: '/docs/other.md' }] }],
+  });
+  await page.addInitScript(session => {
+    localStorage.setItem('mermark-session', session);
+  }, mainSession);
+  await setupTauriMocks(page, {
+    windowLabel: 'window-1',
+    initialFs: { [detachedPath]: '# Detached document\n' },
+  });
+
+  await page.clock.install();
+  await page.goto('/index.html?' + new URLSearchParams({ file: detachedPath }));
+  await expect(page.getByRole('heading', { name: 'Detached document' })).toBeVisible();
+  await page.clock.fastForward(1_100);
+
+  expect(await page.evaluate(() => localStorage.getItem('mermark-session'))).toBe(mainSession);
+});
+
+test('a startup batch opens with the last document rendered', async ({ page }) => {
+  const first = '/docs/First.md';
+  const last = '/docs/Last.md';
+  await setupTauriMocks(page, {
+    initialFs: { [first]: '# First document\n', [last]: '# Last document\n' },
+    openFilePaths: [first, last],
+  });
+
+  await page.goto('/');
+  await expect(page.locator('.tab-bar .tab')).toHaveCount(2);
+  await expect(page.getByRole('heading', { name: 'Last document' })).toBeVisible();
+});

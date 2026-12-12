@@ -233,22 +233,19 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     const tmpPath = filePath + '.tmp';
     try {
       markSaveStart?.(filePath);
+      if (isMacPlatform() && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
+
       try {
         await writeTextFile(tmpPath, content);
+        const written = await readTextFile(tmpPath);
+        if (written !== content) {
+          throw new Error('Atomic save verification failed: written content does not match');
+        }
+        await rename(tmpPath, filePath);
       } catch (error) {
-        if (isMacPlatform() && String(error).includes('forbidden path:')
-          && await invoke<boolean>('save_finder_document', { filePath, content })) return;
+        try { await remove(tmpPath); } catch { /* temp file may not exist */ }
         throw error;
       }
-      // Verify written content matches expected
-      const written = await readTextFile(tmpPath);
-      if (written !== content) {
-        throw new Error('Atomic save verification failed: written content does not match');
-      }
-      await rename(tmpPath, filePath);
-    } catch (error) {
-      try { await remove(tmpPath); } catch { /* temp file may not exist */ }
-      throw error;
     } finally {
       markSaveEnd?.(filePath, content);
     }

@@ -11,7 +11,7 @@ mod ai;
 mod flatpak;
 mod portable;
 #[cfg(target_os = "macos")]
-mod finder_documents;
+mod macos_documents;
 #[cfg(target_os = "macos")]
 mod macos_context_menu;
 #[cfg(any(windows, target_os = "linux"))]
@@ -143,14 +143,14 @@ const PRINT_WINDOW_LABEL: &str = "window-print";
 // Custom URI scheme that serves the print-ready HTML from memory.
 const PRINT_SCHEME: &str = "mermarkprint";
 
-fn file_open_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+fn file_open_window(app: &tauri::AppHandle, closing_label: Option<&str>) -> Option<tauri::WebviewWindow> {
     // Keep the destination stable even when the app gains or loses focus.
-    app.get_webview_window("main").or_else(|| {
-        app.webview_windows()
-            .into_values()
-            .filter(|window| window.label() != PRINT_WINDOW_LABEL)
-            .min_by(|left, right| left.label().cmp(right.label()))
-    })
+    app.webview_windows()
+        .into_values()
+        .filter(|window| window.label() != PRINT_WINDOW_LABEL && Some(window.label()) != closing_label)
+        .min_by(|left, right| {
+            (left.label() != "main", left.label()).cmp(&(right.label() != "main", right.label()))
+        })
 }
 
 #[tauri::command]
@@ -160,14 +160,21 @@ fn next_pending_open_file(
     state: tauri::State<'_, Mutex<PendingOpenFiles>>,
     completed_id: Option<u64>,
 ) -> Option<OpenFileRequest> {
-    if file_open_window(&app).is_some_and(|target| target.label() == window.label()) {
+    if file_open_window(&app, None).is_some_and(|target| target.label() == window.label()) {
         state.lock().unwrap().next(completed_id)
     } else {
         None
     }
 }
 
-fn notify_pending_open_files(window: &tauri::WebviewWindow) {
+fn present_open_file_window(window: &tauri::WebviewWindow) {
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
+    if !window.is_visible().unwrap_or(true) {
+        let _ = window.show();
+    }
+    let _ = window.set_focus();
     let _ = window.emit_to(EventTarget::window(window.label()), "open-files-available", ());
 }
 
@@ -180,15 +187,8 @@ fn dispatch_open_files(app: &tauri::AppHandle, paths: impl IntoIterator<Item = S
         }
     }
 
-    if let Some(window) = file_open_window(app) {
-        if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
-        }
-        if !window.is_visible().unwrap_or(true) {
-            let _ = window.show();
-        }
-        let _ = window.set_focus();
-        notify_pending_open_files(&window);
+    if let Some(window) = file_open_window(app, None) {
+        present_open_file_window(&window);
     }
 }
 
@@ -1120,9 +1120,11 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     apply_linux_gdk_backend();
 
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init());
     #[cfg(target_os = "macos")]
-    let builder = builder.manage(finder_documents::FinderDocuments::default());
+    let builder = builder.plugin(macos_documents::init());
 
     builder
         .register_uri_scheme_protocol(PRINT_SCHEME, |ctx, _request| {
@@ -1139,8 +1141,6 @@ pub fn run() {
                 .body(html.into_bytes())
                 .unwrap()
         })
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1157,7 +1157,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             macos_context_menu::prepare_macos_selection_menu,
             #[cfg(target_os = "macos")]
-            finder_documents::save_finder_document,
+            macos_documents::save_scoped_document,
             #[cfg(any(windows, target_os = "linux"))]
             selection_menu::prepare_selection_menu,
             next_pending_open_file,
@@ -1251,7 +1251,7 @@ pub fn run() {
                             }
                             // The FS plugin grants dropped files individually. Apply
                             // the same grant to documents explicitly opened in Finder.
-                            finder_documents::allow_opened_file(app, &path);
+                            macos_documents::allow_opened_file(app, &path);
                             Some(file_path.into_owned())
                         })
                         .collect();
@@ -1264,8 +1264,8 @@ pub fn run() {
                     let registry = app.state::<OpenFilesRegistry>();
                     registry.0.lock().unwrap().retain(|_, owner| owner.as_str() != label.as_str());
                     if !app.state::<Mutex<PendingOpenFiles>>().lock().unwrap().requests.is_empty() {
-                        if let Some(window) = file_open_window(app) {
-                            notify_pending_open_files(&window);
+                        if let Some(window) = file_open_window(app, Some(&label)) {
+                            present_open_file_window(&window);
                         }
                     }
                 }

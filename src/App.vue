@@ -1889,6 +1889,8 @@ onMounted(async () => {
   // Check for file path from URL query parameters (for new windows created via drag)
   const { getFilePathFromUrl } = useWindowManager();
   const urlFilePath = getFilePathFromUrl();
+  const editorWindow = getCurrentWindow();
+  const isMainWindow = editorWindow.label === 'main';
   await nextTick();
   if (urlFilePath) {
     await openFileWithCrossWindowCheck(urlFilePath);
@@ -1917,7 +1919,7 @@ onMounted(async () => {
   // Subscribe before draining the native queue. Serialize opens and session
   // restore so a Finder request during restore ends up as the active tab.
   try {
-    unlistenOpenFile = await getCurrentWindow().listen('open-files-available', () => {
+    unlistenOpenFile = await editorWindow.listen('open-files-available', () => {
       openFileWork = openFileWork.then(openPendingFiles);
     });
   } catch (error) {
@@ -1926,6 +1928,9 @@ onMounted(async () => {
 
   openFileWork = openFileWork.then(async () => {
     await openPendingFiles();
+    // Additional editor windows start with their own document. The main
+    // window owns the shared session restored on the next launch.
+    if (!isMainWindow) return;
     const session = hasExplicitFile ? null : getSavedSession();
     if (session) {
       for (const pane of session.panes) {

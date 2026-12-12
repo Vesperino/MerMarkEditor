@@ -27,6 +27,7 @@ export async function setupTauriMocks(
     openFilePaths?: string[];
     /** App version string */
     version?: string;
+    windowLabel?: string;
     /** Fixed results for other IPC commands, by command name */
     commands?: Record<string, unknown>;
     /** Pause/fail a write to exercise edits while a native save is pending. */
@@ -105,7 +106,7 @@ export async function setupTauriMocks(
 
   // Inject mock __TAURI_INTERNALS__ before the app JS runs
   await page.addInitScript(
-    ({ pendingOpenFiles: initialOpenFiles, version, commands }) => {
+    ({ pendingOpenFiles: initialOpenFiles, version, commands, windowLabel }) => {
       let lastOpenRequestId = 0;
       const pendingOpenFiles = initialOpenFiles.map(path => ({ id: ++lastOpenRequestId, path }));
       // Keep the first-run AI popover from covering toolbar controls in tests.
@@ -156,8 +157,8 @@ export async function setupTauriMocks(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (window as any).__TAURI_INTERNALS__ = {
         metadata: {
-          currentWindow: { label: 'main' },
-          windows: [{ label: 'main' }],
+          currentWindow: { label: windowLabel },
+          windows: [{ label: windowLabel }],
         },
 
         transformCallback(callback: (data: unknown) => unknown, once: boolean) {
@@ -261,11 +262,13 @@ export async function setupTauriMocks(
             if (pendingOpenFiles[0]?.id === completedId) pendingOpenFiles.shift();
             return pendingOpenFiles[0] ?? null;
           }
-          if (cmd === 'register_open_file' || cmd === 'unregister_open_file' || cmd === 'check_file_open' || cmd === 'get_window_for_file' || cmd === 'focus_window_with_file' || cmd === 'get_current_window_label' || cmd === 'unregister_window_files') {
+          if (cmd === 'get_current_window_label') return windowLabel;
+          if (cmd === 'register_open_file' || cmd === 'unregister_open_file' || cmd === 'check_file_open' || cmd === 'get_window_for_file' || cmd === 'focus_window_with_file' || cmd === 'unregister_window_files') {
             return null;
           }
 
           if (cmd in commands) return commands[cmd];
+          if (cmd === 'save_scoped_document') return false;
 
           // Fallback
           console.warn(`[TauriMock] Unhandled IPC: ${cmd}`, args);
@@ -280,7 +283,7 @@ export async function setupTauriMocks(
         },
       };
     },
-    { pendingOpenFiles, version, commands },
+    { pendingOpenFiles, version, commands, windowLabel: opts.windowLabel ?? 'main' },
   );
 
   const triggerExternalChange = async (filePath: string, newContent: string): Promise<void> => {

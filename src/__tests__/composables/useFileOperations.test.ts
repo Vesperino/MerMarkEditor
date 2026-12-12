@@ -13,6 +13,8 @@ const mockRemove = vi.fn();
 const mockOpenDialog = vi.fn();
 const mockSaveDialog = vi.fn();
 const mockOpenShell = vi.fn();
+const mockInvoke = vi.fn();
+const mockIsMacPlatform = vi.fn();
 const mockGetCurrentWindow = vi.fn(() => ({
   isMaximized: vi.fn(async () => false),
   maximize: vi.fn(async () => {}),
@@ -37,6 +39,15 @@ vi.mock('@tauri-apps/plugin-shell', () => ({
 
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => mockGetCurrentWindow(),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: (...args: unknown[]) => mockInvoke(...args),
+}));
+
+vi.mock('../../utils/platform', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../utils/platform')>()),
+  isMacPlatform: () => mockIsMacPlatform(),
 }));
 
 // Spread the real module so `generateSlug` stays the genuine implementation —
@@ -129,6 +140,8 @@ const makeOptions = (tabOverrides: Partial<Tab> = {}, extraOptions: Record<strin
 describe('useFileOperations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsMacPlatform.mockReturnValue(false);
+    mockInvoke.mockResolvedValue(false);
     mockWriteTextFile.mockResolvedValue(undefined);
     mockRename.mockResolvedValue(undefined);
     mockRemove.mockResolvedValue(undefined);
@@ -170,6 +183,35 @@ describe('useFileOperations', () => {
   // ----------------------------------------------------------
 
   describe('atomicWriteFile', () => {
+    it('asks native macOS to save a scoped document without touching a webview temporary file', async () => {
+      mockIsMacPlatform.mockReturnValue(true);
+      mockInvoke.mockResolvedValue(true);
+      const filePath = '/test/.notes/file.md';
+      const { options, tabs } = makeOptions({ filePath });
+      const markSaveEnd = vi.fn();
+
+      await useFileOperations({ ...options, markSaveEnd }).saveFile();
+
+      expect(mockInvoke).toHaveBeenCalledWith('save_scoped_document', { filePath, content: 'md:<p>hello</p>' });
+      expect(mockWriteTextFile).not.toHaveBeenCalled();
+      expect(markSaveEnd).toHaveBeenCalledWith(filePath, 'md:<p>hello</p>');
+      expect(tabs.value[0].hasChanges).toBe(false);
+    });
+
+    it('keeps the tab dirty and leaves the sibling alone when native save fails', async () => {
+      mockIsMacPlatform.mockReturnValue(true);
+      mockInvoke.mockRejectedValue(new Error('disk full'));
+      const { options, tabs } = makeOptions();
+      const markSaveEnd = vi.fn();
+
+      await useFileOperations({ ...options, markSaveEnd }).saveFile();
+
+      expect(mockWriteTextFile).not.toHaveBeenCalled();
+      expect(mockRemove).not.toHaveBeenCalled();
+      expect(markSaveEnd).toHaveBeenCalled();
+      expect(tabs.value[0].hasChanges).toBe(true);
+    });
+
     it('writes to .tmp file first, then renames to final path', async () => {
       // readTextFile is called twice: once for .tmp verification, once for pre-save conflict check
       mockReadTextFile.mockImplementation(async (path: string) => {
