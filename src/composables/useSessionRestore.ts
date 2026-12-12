@@ -66,7 +66,8 @@ export function useSessionRestore(splitState: Ref<SplitViewState>) {
     localStorage.removeItem(STORAGE_KEY);
   };
 
-  const startWatching = (): void => {
+  const startWatching = (persistCurrent = false): void => {
+    const hasOpenFiles = splitState.value.panes.some(pane => pane.tabs.some(tab => tab.filePath));
     watch(
       () => {
         const s = splitState.value;
@@ -83,7 +84,7 @@ export function useSessionRestore(splitState: Ref<SplitViewState>) {
         if (saveTimer) clearTimeout(saveTimer);
         saveTimer = setTimeout(() => saveSession(splitState.value), SAVE_DEBOUNCE_MS);
       },
-      { deep: true },
+      { deep: true, immediate: persistCurrent && hasOpenFiles },
     );
   };
 

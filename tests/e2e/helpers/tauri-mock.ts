@@ -21,8 +21,10 @@ export async function setupTauriMocks(
     /** Initial file system contents */
     initialFs?: MockFs;
     binaryFiles?: Record<string, number[]>;
-    /** Initial file path to report from get_open_file_path (or null) */
+    /** A single file queued before the editor starts. */
     openFilePath?: string | null;
+    /** A batch of files queued before the editor starts. */
+    openFilePaths?: string[];
     /** App version string */
     version?: string;
     /** Fixed results for other IPC commands, by command name */
@@ -35,6 +37,8 @@ export async function setupTauriMocks(
   getFs: () => MockFs;
   /** Inspect IPC calls log from a test */
   getCalls: () => Array<{ cmd: string; args: unknown }>;
+  /** Queue files and send the native file-open notification. */
+  openFilesFromOs: (...paths: string[]) => Promise<void>;
   /**
    * Simulate an external file change: updates the Node-side FS and fires a
    * synthetic watcher event so the app sees the file as changed externally.
@@ -95,13 +99,15 @@ export async function setupTauriMocks(
   // from tests. Instead, we use a plain window variable set in addInitScript,
   // which tests can override via page.evaluate.
 
-  const openFilePath = opts.openFilePath ?? null;
+  const pendingOpenFiles = opts.openFilePaths ?? (opts.openFilePath ? [opts.openFilePath] : []);
   const version = opts.version ?? '0.0.0-test';
   const commands = opts.commands ?? {};
 
   // Inject mock __TAURI_INTERNALS__ before the app JS runs
   await page.addInitScript(
-    ({ openFilePath, version, commands }: { openFilePath: string | null; version: string; commands: Record<string, unknown> }) => {
+    ({ pendingOpenFiles: initialOpenFiles, version, commands }) => {
+      let lastOpenRequestId = 0;
+      const pendingOpenFiles = initialOpenFiles.map(path => ({ id: ++lastOpenRequestId, path }));
       // Keep the first-run AI popover from covering toolbar controls in tests.
       // Tests that provide their own settings before this mock keep them.
       if (!localStorage.getItem('mermark-settings')) {
@@ -136,10 +142,15 @@ export async function setupTauriMocks(
 
       const eventListeners = new Map<number, { event: string; handler: number }>();
       let nextEventId = 1;
-      (window as any).__emitMockEvent = (event: string, payload: unknown) => {
+      const emitMockEvent = (event: string, payload: unknown) => {
         for (const [id, listener] of eventListeners) {
           if (listener.event === event) (window as any)[`_cb_${listener.handler}`]?.({ event, id, payload });
         }
+      };
+      (window as any).__emitMockEvent = emitMockEvent;
+      (window as any).__openFilesFromOs = (paths: string[]) => {
+        pendingOpenFiles.push(...paths.map(path => ({ id: ++lastOpenRequestId, path })));
+        emitMockEvent('open-files-available', null);
       };
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -245,7 +256,11 @@ export async function setupTauriMocks(
           if (cmd.startsWith('plugin:deep-link') || cmd.startsWith('plugin:process')) return null;
 
           // ── custom Rust commands ───────────────────────────────────
-          if (cmd === 'get_open_file_path') return openFilePath;
+          if (cmd === 'next_pending_open_file') {
+            const { completedId } = args as { completedId: number | null };
+            if (pendingOpenFiles[0]?.id === completedId) pendingOpenFiles.shift();
+            return pendingOpenFiles[0] ?? null;
+          }
           if (cmd === 'register_open_file' || cmd === 'unregister_open_file' || cmd === 'check_file_open' || cmd === 'get_window_for_file' || cmd === 'focus_window_with_file' || cmd === 'get_current_window_label' || cmd === 'unregister_window_files') {
             return null;
           }
@@ -265,7 +280,7 @@ export async function setupTauriMocks(
         },
       };
     },
-    { openFilePath, version, commands },
+    { pendingOpenFiles, version, commands },
   );
 
   const triggerExternalChange = async (filePath: string, newContent: string): Promise<void> => {
@@ -281,6 +296,9 @@ export async function setupTauriMocks(
   return {
     getFs: () => ({ ...fs }),
     getCalls: () => [...calls],
+    openFilesFromOs: (...paths) => page.evaluate((paths) => {
+      (window as any).__openFilesFromOs(paths);
+    }, paths),
     triggerExternalChange,
   };
 }

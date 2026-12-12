@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::collections::{HashMap, BTreeSet};
+use std::collections::{HashMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use tauri::{Manager, Emitter, WebviewUrl, WebviewWindowBuilder, RunEvent, WindowEvent};
+use tauri::{Manager, Emitter, EventTarget, WebviewUrl, WebviewWindowBuilder, RunEvent, WindowEvent};
 use tauri_plugin_fs::FsExt;
 use serde::{Deserialize, Serialize};
 use font_kit::source::SystemSource;
@@ -11,12 +11,39 @@ mod ai;
 mod flatpak;
 mod portable;
 #[cfg(target_os = "macos")]
+mod finder_documents;
+#[cfg(target_os = "macos")]
 mod macos_context_menu;
 #[cfg(any(windows, target_os = "linux"))]
 mod selection_menu;
 
-// Store the file path to be opened (from CLI args or file association)
-pub struct OpenFileState(pub Mutex<Option<String>>);
+#[derive(Clone, Serialize)]
+struct OpenFileRequest {
+    id: u64,
+    path: String,
+}
+
+// Keep each request until the editor finishes handling it. If a window closes
+// during an open, the next editor can pick up the request.
+#[derive(Default)]
+struct PendingOpenFiles {
+    last_id: u64,
+    requests: VecDeque<OpenFileRequest>,
+}
+
+impl PendingOpenFiles {
+    fn push(&mut self, path: String) {
+        self.last_id += 1;
+        self.requests.push_back(OpenFileRequest { id: self.last_id, path });
+    }
+
+    fn next(&mut self, completed_id: Option<u64>) -> Option<OpenFileRequest> {
+        if completed_id.is_some_and(|id| self.requests.front().is_some_and(|request| request.id == id)) {
+            self.requests.pop_front();
+        }
+        self.requests.front().cloned()
+    }
+}
 
 // Global registry of open files: file_path -> window_label
 pub struct OpenFilesRegistry(pub Mutex<HashMap<String, String>>);
@@ -38,12 +65,6 @@ pub struct TabTransferPayload {
     pub file_path: String,
     pub source_window: String,
     pub target_window: String,
-}
-
-#[tauri::command]
-fn get_open_file_path(state: tauri::State<'_, OpenFileState>) -> Option<String> {
-    let mut path = state.0.lock().unwrap();
-    path.take()
 }
 
 // Register a file as open in a specific window
@@ -121,6 +142,55 @@ async fn focus_window_with_file(
 const PRINT_WINDOW_LABEL: &str = "window-print";
 // Custom URI scheme that serves the print-ready HTML from memory.
 const PRINT_SCHEME: &str = "mermarkprint";
+
+fn file_open_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    // Keep the destination stable even when the app gains or loses focus.
+    app.get_webview_window("main").or_else(|| {
+        app.webview_windows()
+            .into_values()
+            .filter(|window| window.label() != PRINT_WINDOW_LABEL)
+            .min_by(|left, right| left.label().cmp(right.label()))
+    })
+}
+
+#[tauri::command]
+fn next_pending_open_file(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: tauri::State<'_, Mutex<PendingOpenFiles>>,
+    completed_id: Option<u64>,
+) -> Option<OpenFileRequest> {
+    if file_open_window(&app).is_some_and(|target| target.label() == window.label()) {
+        state.lock().unwrap().next(completed_id)
+    } else {
+        None
+    }
+}
+
+fn notify_pending_open_files(window: &tauri::WebviewWindow) {
+    let _ = window.emit_to(EventTarget::window(window.label()), "open-files-available", ());
+}
+
+fn dispatch_open_files(app: &tauri::AppHandle, paths: impl IntoIterator<Item = String>) {
+    {
+        let state = app.state::<Mutex<PendingOpenFiles>>();
+        let mut queue = state.lock().unwrap();
+        for path in paths {
+            queue.push(path);
+        }
+    }
+
+    if let Some(window) = file_open_window(app) {
+        if window.is_minimized().unwrap_or(false) {
+            let _ = window.unminimize();
+        }
+        if !window.is_visible().unwrap_or(true) {
+            let _ = window.show();
+        }
+        let _ = window.set_focus();
+        notify_pending_open_files(&window);
+    }
+}
 
 // Holds the print-ready HTML served to the print window by the custom protocol.
 pub struct PrintHtmlState(pub Mutex<Option<String>>);
@@ -1050,7 +1120,11 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     apply_linux_gdk_backend();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(finder_documents::FinderDocuments::default());
+
+    builder
         .register_uri_scheme_protocol(PRINT_SCHEME, |ctx, _request| {
             let html = ctx
                 .app_handle()
@@ -1072,36 +1146,21 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(single_instance_builder().callback(|app, args, _cwd| {
-            // When another instance is launched with arguments (file association)
-            // Send the file path to the existing window
-            if let Some(window) = app.get_webview_window("main") {
-                // Bring window to front even if minimized (#49)
-                if window.is_minimized().unwrap_or(false) {
-                    let _ = window.unminimize();
-                }
-                if !window.is_visible().unwrap_or(true) {
-                    let _ = window.show();
-                }
-                let _ = window.set_focus();
-
-                if args.len() > 1 {
-                    let file_path = &args[1];
-                    if is_supported_markdown_path(file_path) {
-                        let _ = window.emit("open-file", file_path.clone());
-                    }
-                }
-            }
+            let path = args.into_iter().nth(1).filter(|path| is_supported_markdown_path(path));
+            dispatch_open_files(app, path);
         }).build())
-        .manage(OpenFileState(Mutex::new(None)))
+        .manage(Mutex::new(PendingOpenFiles::default()))
         .manage(OpenFilesRegistry(Mutex::new(HashMap::new())))
         .manage(PrintHtmlState(Mutex::new(None)))
         .manage(ai::process::ChildRegistry::new())
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             macos_context_menu::prepare_macos_selection_menu,
+            #[cfg(target_os = "macos")]
+            finder_documents::save_finder_document,
             #[cfg(any(windows, target_os = "linux"))]
             selection_menu::prepare_selection_menu,
-            get_open_file_path,
+            next_pending_open_file,
             create_new_window,
             get_all_windows,
             get_current_window_label,
@@ -1153,15 +1212,8 @@ pub fn run() {
             ai_image_save
         ])
         .setup(|app| {
-            // Check for CLI arguments (file association on first launch)
-            let args: Vec<String> = std::env::args().collect();
-            if args.len() > 1 {
-                let file_path = &args[1];
-                if is_supported_markdown_path(file_path) {
-                    // Store the file path to be retrieved by frontend
-                    let state = app.state::<OpenFileState>();
-                    *state.0.lock().unwrap() = Some(file_path.clone());
-                }
+            if let Some(path) = std::env::args().nth(1).filter(|path| is_supported_markdown_path(path)) {
+                app.state::<Mutex<PendingOpenFiles>>().lock().unwrap().push(path);
             }
 
             #[cfg(any(target_os = "macos", windows, target_os = "linux", debug_assertions))]
@@ -1187,37 +1239,33 @@ pub fn run() {
                 }
                 #[cfg(target_os = "macos")]
                 RunEvent::Opened { urls } => {
-                    // macOS: Finder double-click on already-running app dispatches
-                    // NSApplicationDelegate application:openURLs: (no new process,
-                    // so single_instance plugin never fires). Handle it here. (#63)
+                    // Finder delivers document URLs directly on macOS, including
+                    // when the app is already running and receives no CLI args.
                     let file_paths: Vec<String> = urls
                         .into_iter()
                         .filter_map(|url| url.to_file_path().ok())
-                        .map(|path| path.to_string_lossy().to_string())
-                        .filter(|path| is_supported_markdown_path(path))
+                        .filter_map(|path| {
+                            let file_path = path.to_string_lossy();
+                            if !is_supported_markdown_path(&file_path) {
+                                return None;
+                            }
+                            // The FS plugin grants dropped files individually. Apply
+                            // the same grant to documents explicitly opened in Finder.
+                            finder_documents::allow_opened_file(app, &path);
+                            Some(file_path.into_owned())
+                        })
                         .collect();
 
-                    if file_paths.is_empty() {
-                        return;
+                    if !file_paths.is_empty() {
+                        dispatch_open_files(app, file_paths);
                     }
-
-                    // Always persist the pending file before touching the window.
-                    // On cold start macOS can deliver Opened before the webview is
-                    // ready, and the frontend later retrieves this value.
-                    let state = app.state::<OpenFileState>();
-                    *state.0.lock().unwrap() = file_paths.last().cloned();
-
-                    if let Some(window) = app.get_webview_window("main") {
-                        if window.is_minimized().unwrap_or(false) {
-                            let _ = window.unminimize();
-                        }
-                        if !window.is_visible().unwrap_or(true) {
-                            let _ = window.show();
-                        }
-                        let _ = window.set_focus();
-
-                        for path in file_paths {
-                            let _ = window.emit("open-file", path);
+                }
+                RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => {
+                    let registry = app.state::<OpenFilesRegistry>();
+                    registry.0.lock().unwrap().retain(|_, owner| owner.as_str() != label.as_str());
+                    if !app.state::<Mutex<PendingOpenFiles>>().lock().unwrap().requests.is_empty() {
+                        if let Some(window) = file_open_window(app) {
+                            notify_pending_open_files(&window);
                         }
                     }
                 }
@@ -1248,6 +1296,20 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn pending_open_files_wait_for_each_request_to_complete() {
+        let mut queue = PendingOpenFiles::default();
+        queue.push("first.md".into());
+        queue.push("second.md".into());
+
+        let first = queue.next(None).unwrap();
+        assert_eq!(queue.next(None).unwrap().id, first.id);
+        let second = queue.next(Some(first.id)).unwrap();
+        assert_eq!(second.path, "second.md");
+        assert_eq!(queue.next(Some(first.id)).unwrap().id, second.id);
+        assert!(queue.next(Some(second.id)).is_none());
+    }
 
     #[test]
     fn webkit_override_applies_when_unset_or_blank() {
