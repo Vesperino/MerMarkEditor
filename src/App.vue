@@ -1926,7 +1926,13 @@ onMounted(async () => {
   // Not awaited: listeners and timers below must not wait for opening or
   // session restore. The chain never rejects, so later links always run.
   openFileWork = openFileWork.then(async () => {
-    if (urlFilePath) await openFileWithCrossWindowCheck(urlFilePath);
+    if (urlFilePath) {
+      try {
+        await openFileWithCrossWindowCheck(urlFilePath);
+      } catch (error) {
+        console.error('[App] Error opening the file from the URL:', error);
+      }
+    }
     await openPendingFiles();
     // Additional editor windows start with their own document. The main
     // window owns the shared session restored on the next launch.
