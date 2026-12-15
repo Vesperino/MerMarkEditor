@@ -343,6 +343,14 @@ function runGitSync() {
 function onBranchChange(branch: string) {
   const root = gitActiveRoot.value;
   if (!root || !branch || gitBusyRoots.has(root)) return;
+  // Git cannot see what is only in the editor. Switching now would let the old
+  // branch's text overwrite the new branch's file on the next save, so refuse
+  // (the same rule Sync applies before it pulls).
+  if (ws.dirtyPaths.value.size > 0) {
+    gitMessage.value = t.value.gitBranchBlockedUnsaved;
+    gitBranchChoice.value = gitState.value?.currentBranch ?? '';
+    return;
+  }
   return runGitAction(
     (r) => gitClient.checkoutBranch(r, branch),
     (next) => {
@@ -395,24 +403,11 @@ async function onConfirmGitPush() {
   );
 }
 
-// A save can fire mid-keystroke (autosave) or across several tabs; debounce so
-// a burst triggers one cheap, local-only status check (no network).
-let gitSaveDebounce: number | null = null;
-const GIT_SAVE_DEBOUNCE_MS = 400;
-
-watch(
-  () => ws.fileSavedSignal.value,
-  (signal) => {
-    if (!signal) return;
-    const root = gitActiveRoot.value;
-    if (!root) return;
-    if (gitSaveDebounce !== null) window.clearTimeout(gitSaveDebounce);
-    gitSaveDebounce = window.setTimeout(() => {
-      gitSaveDebounce = null;
-      if (gitActiveRoot.value === root) void loadGitContext(root);
-    }, GIT_SAVE_DEBOUNCE_MS);
-  },
-);
+/** Re-reads the local status on request. Saving a file deliberately does not: no git runs without a user action. */
+function refreshGitStatus() {
+  const root = gitActiveRoot.value;
+  if (root) void loadGitContext(root);
+}
 
 // Closing a dialog removes its focused input; hand focus back to what opened it.
 let dialogOpener: HTMLElement | null = null;
@@ -924,7 +919,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown);
   document.removeEventListener('mousedown', onDocMouseDown);
   document.removeEventListener('click', onDocClickCapture, true);
-  if (gitSaveDebounce !== null) window.clearTimeout(gitSaveDebounce);
   endDrag();
 });
 </script>
@@ -1057,6 +1051,16 @@ onBeforeUnmount(() => {
         </option>
       </select>
 
+      <button
+        class="ws-git-btn ws-git-btn-icon"
+        data-testid="git-refresh"
+        :title="t.gitRefreshTitle"
+        :aria-label="t.gitRefreshTitle"
+        :disabled="gitBusy"
+        @click="refreshGitStatus()"
+      >
+        ↻
+      </button>
       <button class="ws-git-btn" data-testid="git-sync" :title="t.gitSyncTitle" :disabled="gitSyncDisabled" @click="runGitSync()">
         {{ t.gitSync }}
       </button>
@@ -1334,6 +1338,11 @@ onBeforeUnmount(() => {
   padding: 4px 8px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+.ws-git-btn-icon {
+  padding: 4px 6px;
+  line-height: 1;
 }
 
 .ws-git-btn:disabled {

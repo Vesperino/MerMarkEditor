@@ -228,6 +228,43 @@ test('Commit… lists the changed files, ticks only those saved here, commits on
   await expect(page.locator('.ws-git-state')).toContainText('↑1');
 });
 
+test('switching branches is refused while the editor has unsaved changes, and saving never runs git', async ({ page }) => {
+  const calls: string[] = [];
+  await withGitMock(page, {
+    ...single,
+    handler: (cmd) => { calls.push(cmd); return ctx(); },
+  });
+  await page.goto('/');
+  await expect(page.locator('.ws-git-branch')).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.ProseMirror')).toContainText('B', { timeout: 10_000 });
+  await page.waitForTimeout(250);
+
+  await page.locator('.ProseMirror').click();
+  await page.keyboard.press('End');
+  await page.keyboard.insertText('!');
+  await expect(page.locator('.tab.active .tab-unsaved')).toBeVisible({ timeout: 2_000 });
+
+  await page.locator('.ws-git-branch').selectOption('main');
+  await expect(page.getByTestId('git-message')).toHaveText(
+    'Save or discard the unsaved changes in your open files before switching branches.',
+  );
+  await expect(page.locator('.ws-git-branch')).toHaveValue('dev');
+  expect(calls).not.toContain('git_checkout_branch');
+
+  // After a manual save git stays quiet; only the refresh button asks again.
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(page.locator('.tab.active .tab-unsaved')).toHaveCount(0, { timeout: 5_000 });
+  await page.waitForTimeout(1500);
+  expect(calls).toEqual(['git_get_context']);
+  await page.getByTestId('git-refresh').click();
+  await expect.poll(() => calls.length).toBe(2);
+  expect(calls).toEqual(['git_get_context', 'git_get_context']);
+
+  // Nothing unsaved any more: the switch goes through.
+  await page.locator('.ws-git-branch').selectOption('main');
+  await expect.poll(() => calls.includes('git_checkout_branch')).toBe(true);
+});
+
 test('Push is a separate step: it asks first, and does nothing when cancelled', async ({ page }) => {
   const calls: string[] = [];
   await withGitMock(page, {

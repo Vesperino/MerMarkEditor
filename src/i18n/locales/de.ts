@@ -723,6 +723,9 @@ const de: Translations = {
   // Git bar (opt-in, manual)
   gitBarSetting: 'Git-Leiste',
   gitBarSettingHint: 'Zeigt Branch, Synchronisieren, Commit und Push in der Seitenleiste. Nichts läuft automatisch: Es gibt kein Abrufen, Aktualisieren, Committen oder Pushen, bevor Sie klicken.',
+  gitBarSettingTrust: 'Aktivieren Sie dies nur für Ordner, denen Sie vertrauen: Git führt die Konfiguration des Repositorys aus (Filter sowie Hooks bei Commit, Pull und Push).',
+  gitBranchBlockedUnsaved: 'Speichern oder verwerfen Sie die ungespeicherten Änderungen in den geöffneten Dateien, bevor Sie den Branch wechseln.',
+  gitRefreshTitle: 'Lokalen Git-Status neu einlesen (kein Netzwerk)',
   gitBarLabel: 'Git',
   gitBranchLabel: 'Branch',
   gitSync: 'Synchronisieren',

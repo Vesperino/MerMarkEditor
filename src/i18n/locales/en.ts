@@ -723,6 +723,9 @@ const en: Translations = {
   // Git bar (opt-in, manual)
   gitBarSetting: 'Git bar',
   gitBarSettingHint: 'Shows the branch, Sync, Commit and Push in the sidebar. Nothing runs automatically: no fetch, pull, commit or push happens until you click.',
+  gitBarSettingTrust: 'Enable it only for folders you trust: Git runs the repository configuration (filters, and hooks on commit, pull and push).',
+  gitBranchBlockedUnsaved: 'Save or discard the unsaved changes in your open files before switching branches.',
+  gitRefreshTitle: 'Re-read the local Git status (no network)',
   gitBarLabel: 'Git',
   gitBranchLabel: 'Branch',
   gitSync: 'Sync',
