@@ -1892,9 +1892,6 @@ onMounted(async () => {
   const editorWindow = getCurrentWindow();
   const isMainWindow = editorWindow.label === 'main';
   await nextTick();
-  if (urlFilePath) {
-    await openFileWithCrossWindowCheck(urlFilePath);
-  }
 
   let hasExplicitFile = Boolean(urlFilePath);
   let openFileWork = Promise.resolve();
@@ -1926,7 +1923,10 @@ onMounted(async () => {
     console.error('[App] Error listening for files from the OS:', error);
   }
 
+  // Not awaited: listeners and timers below must not wait for opening or
+  // session restore. The chain never rejects, so later links always run.
   openFileWork = openFileWork.then(async () => {
+    if (urlFilePath) await openFileWithCrossWindowCheck(urlFilePath);
     await openPendingFiles();
     // Additional editor windows start with their own document. The main
     // window owns the shared session restored on the next launch.
@@ -1944,8 +1944,9 @@ onMounted(async () => {
       }
     }
     startSessionWatching(hasExplicitFile);
+  }).catch((error) => {
+    console.error('[App] Error opening files at startup:', error);
   });
-  await openFileWork;
 
   // Listen for tab transfer events (from other windows)
   try {

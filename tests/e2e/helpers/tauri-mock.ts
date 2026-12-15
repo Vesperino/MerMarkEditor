@@ -258,6 +258,7 @@ export async function setupTauriMocks(
 
           // ── custom Rust commands ───────────────────────────────────
           if (cmd === 'next_pending_open_file') {
+            await (window as any).__holdPendingOpen; // tests may delay the native queue
             const { completedId } = args as { completedId: number | null };
             if (pendingOpenFiles[0]?.id === completedId) pendingOpenFiles.shift();
             return pendingOpenFiles[0] ?? null;

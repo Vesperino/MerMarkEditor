@@ -56,3 +56,20 @@ test('a startup batch opens with the last document rendered', async ({ page }) =
   await expect(page.locator('.tab-bar .tab')).toHaveCount(2);
   await expect(page.getByRole('heading', { name: 'Last document' })).toBeVisible();
 });
+
+test('drag-drop works while the native open queue is still pending', async ({ page }) => {
+  const dropped = '/docs/dropped.md';
+  await page.addInitScript(() => {
+    (window as unknown as { __holdPendingOpen: Promise<void> }).__holdPendingOpen = new Promise(() => {});
+  });
+  await setupTauriMocks(page, { initialFs: { [dropped]: '# Dropped document\n' } });
+
+  await page.goto('/');
+  await expect.poll(async () => {
+    await page.evaluate(path => {
+      (window as unknown as { __emitMockEvent: (e: string, p: unknown) => void })
+        .__emitMockEvent('tauri://drag-drop', { paths: [path] });
+    }, dropped);
+    return page.locator('.tab-bar .tab', { hasText: 'dropped.md' }).count();
+  }).toBeGreaterThan(0);
+});

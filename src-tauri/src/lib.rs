@@ -148,9 +148,13 @@ fn file_open_window(app: &tauri::AppHandle, closing_label: Option<&str>) -> Opti
     app.webview_windows()
         .into_values()
         .filter(|window| window.label() != PRINT_WINDOW_LABEL && Some(window.label()) != closing_label)
-        .min_by(|left, right| {
-            (left.label() != "main", left.label()).cmp(&(right.label() != "main", right.label()))
-        })
+        .min_by_key(|window| window_order_key(window.label()))
+}
+
+// Main first, then windows by numeric suffix so `window-2` precedes `window-10`.
+fn window_order_key(label: &str) -> (bool, u64, String) {
+    let suffix = label.rsplit('-').next().and_then(|n| n.parse().ok());
+    (label != "main", suffix.unwrap_or(u64::MAX), label.to_string())
 }
 
 #[tauri::command]
@@ -1296,6 +1300,13 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn open_file_window_order_is_numeric() {
+        let mut labels = vec!["window-10", "window-2", "main", "window-1"];
+        labels.sort_by_key(|label| window_order_key(label));
+        assert_eq!(labels, ["main", "window-1", "window-2", "window-10"]);
+    }
 
     #[test]
     fn pending_open_files_wait_for_each_request_to_complete() {
