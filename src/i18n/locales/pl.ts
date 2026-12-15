@@ -719,6 +719,88 @@ const pl: Translations = {
   newFileMarpDesc: 'Slajdy ze szkieletem startowym',
   marpSeedTitle: 'Tytuł prezentacji',
   marpSeedSubtitle: 'Podtytuł',
+
+  // Git bar (opt-in, manual)
+  gitBarSetting: 'Pasek Git',
+  gitBarSettingHint: 'Pokazuje w panelu bocznym gałąź oraz przyciski Synchronizuj, Zatwierdź i Wypchnij. Nic nie dzieje się samo: żadne pobieranie, aktualizacja, commit ani push nie nastąpi bez Twojego kliknięcia.',
+  gitBarLabel: 'Git',
+  gitBranchLabel: 'Gałąź',
+  gitSync: 'Synchronizuj',
+  gitSyncTitle: 'Pobierz zmiany ze zdalnego repozytorium i zaktualizuj gałąź, gdy to bezpieczne',
+  gitCommit: 'Zatwierdź…',
+  gitCommitTitle: 'Wybierz pliki i zatwierdź je lokalnie',
+  gitPush: 'Wypchnij',
+  gitPushTitle: 'Opublikuj lokalne commity',
+  gitStateClean: 'Brak lokalnych zmian',
+  gitStateDirty: 'Lokalne zmiany',
+  gitAheadTitle: (n: number) => `Niewypchnięte commity: ${n}`,
+  gitBehindTitle: (n: number) => `Nowe commity w zdalnym repozytorium: ${n}`,
+  gitNoRepo: 'Brak repozytorium Git w tym obszarze roboczym.',
+  gitSwitched: (branch: string) => `Przełączono na ${branch}.`,
+  gitSyncMessage: (outcome: string) => {
+    switch (outcome) {
+      case 'pulled': return 'Zaktualizowano ze zdalnego repozytorium.';
+      case 'behind_dirty': return 'Zdalne repozytorium ma nowe commity, ale masz lokalne zmiany. Najpierw je zatwierdź lub odrzuć; nic nie zostało zmienione.';
+      case 'behind_unsaved': return 'Zdalne repozytorium ma nowe commity. Najpierw zapisz otwarte pliki; nic nie zostało zmienione.';
+      case 'no_upstream': return 'Pobrano. Ta gałąź nie jest jeszcze opublikowana.';
+      case 'pull_failed': return 'Nie udało się automatycznie zaktualizować gałęzi (rozjechana historia?). Nic nie zostało zmienione.';
+      default: return 'Wszystko aktualne.';
+    }
+  },
+  gitCommitDialogTitle: 'Zatwierdź zmiany',
+  gitCommitMessageLabel: 'Opis zmian (commit)',
+  gitCommitMessagePlaceholder: 'Opisz swoje zmiany',
+  gitCommitFilesLabel: 'Pliki do zatwierdzenia',
+  gitCommitSelectAll: 'Zaznacz wszystko',
+  gitCommitSelectNone: 'Odznacz wszystko',
+  gitCommitSelectedCount: (selected: number, total: number) => `Zaznaczono ${selected} z ${total}`,
+  gitCommitHint: 'Pliki zapisane w MerMark w tej sesji są zaznaczone z góry. Zatwierdzone zostaną tylko zaznaczone pliki. Nic nie jest wypychane.',
+  gitCommitNoChanges: 'Brak zmienionych plików.',
+  gitCommitTruncated: 'Lista jest skrócona; resztę obsłuż w Git poza MerMark.',
+  gitCommitConfirm: 'Zatwierdź',
+  gitCommitMessageRequired: 'Opis zmian jest wymagany',
+  gitChangeKind: (code: string) => {
+    switch (code) {
+      case 'M': return 'Zmieniony';
+      case 'A': return 'Dodany';
+      case 'D': return 'Usunięty';
+      case 'R': return 'Zmieniona nazwa';
+      case 'C': return 'Skopiowany';
+      case 'T': return 'Zmieniony typ';
+      case 'U': return 'Konflikt (rozwiąż poza MerMark)';
+      case '?': return 'Nowy (nieśledzony)';
+      default: return code;
+    }
+  },
+  gitCommitted: 'Zatwierdzono lokalnie. Użyj Wypchnij, aby opublikować.',
+  gitPushed: 'Wypchnięto.',
+  gitPushConfirmTitle: 'Wypchnąć do zdalnego repozytorium?',
+  gitPushConfirmMessage: (branch: string, ahead: number) => `Opublikuj lokalne commity (${ahead}) z gałęzi "${branch}" w zdalnym repozytorium.`,
+  gitPushProtectedWarning: (branch: string) => `"${branch}" to główna gałąź. Mogą na niej polegać inne osoby.`,
+  gitPushNewBranchMessage: (branch: string) => `Opublikuj nową gałąź "${branch}" w zdalnym repozytorium.`,
+  gitPushConfirm: 'Wypchnij',
+  gitErrorMessage: (code: string) => {
+    switch (code) {
+      case 'path_outside_workspace': return 'Ten folder nie jest otwartym obszarem roboczym.';
+      case 'invalid_path': return 'Nie udało się odczytać folderu obszaru roboczego.';
+      case 'git_not_found': return 'Git nie jest zainstalowany lub nie ma go w PATH.';
+      case 'git_spawn_failed': return 'Nie udało się uruchomić Gita.';
+      case 'timeout': return 'Git działał zbyt długo i został zatrzymany.';
+      case 'not_a_repo': return 'Brak repozytorium Git w tym obszarze roboczym.';
+      case 'operation_in_progress': return 'Trwa scalanie, rebase lub podobna operacja. Najpierw zakończ ją poza MerMark.';
+      case 'invalid_branch': return 'Ta gałąź jest niedostępna.';
+      case 'no_remote': return 'To repozytorium nie ma zdalnego repozytorium.';
+      case 'detached_head': return 'Nie jesteś na żadnej gałęzi (odłączony HEAD).';
+      case 'empty_message': return 'Opis zmian jest wymagany.';
+      case 'nothing_selected': return 'Zaznacz co najmniej jeden plik.';
+      case 'unknown_file': return 'Zaznaczony plik nie ma już zmian. Odśwież i spróbuj ponownie.';
+      case 'unmerged_file': return 'Zaznaczony plik ma konflikt scalania.';
+      case 'nothing_to_commit': return 'Zaznaczone pliki nie mają nic do zatwierdzenia.';
+      case 'identity_unknown': return 'Git nie wie, kim jesteś. Najpierw ustaw user.name i user.email.';
+      case 'git_failed': return 'Git zgłosił błąd.';
+      default: return 'Coś poszło nie tak.';
+    }
+  },
 };
 
 export default pl;

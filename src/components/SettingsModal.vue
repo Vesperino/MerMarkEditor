@@ -34,6 +34,7 @@ const {
   setEnabledReadFormatIds,
   setCustomMermaidFormat,
   setSpellcheck,
+  setGitBarEnabled,
   setExpandTabs,
   setShowLineNumbers,
   setEditorMargin,
@@ -965,6 +966,31 @@ onUnmounted(() => {
               </div>
             </div>
 
+            <div class="setting-row">
+              <label class="setting-label">{{ t.gitBarSetting }}</label>
+              <div class="setting-control">
+                <div class="toggle-group">
+                  <button
+                    class="toggle-option"
+                    :class="{ active: !settings.gitBarEnabled }"
+                    data-testid="git-bar-off"
+                    @click="setGitBarEnabled(false)"
+                  >
+                    {{ t.off }}
+                  </button>
+                  <button
+                    class="toggle-option"
+                    :class="{ active: settings.gitBarEnabled }"
+                    data-testid="git-bar-on"
+                    @click="setGitBarEnabled(true)"
+                  >
+                    {{ t.on }}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p class="git-bar-hint">{{ t.gitBarSettingHint }}</p>
+
           </div>
 
           <!-- Updates Tab -->
@@ -1171,6 +1197,7 @@ onUnmounted(() => {
 
 <style scoped>
 .document-overrides { border: 1px solid var(--border-primary); border-radius: 8px; padding: 12px; margin: 12px 0; }
+.git-bar-hint { margin: -4px 0 12px; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
 .document-overrides .setting-hint { margin: 8px 0 12px; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
 .document-overrides summary { cursor: pointer; font-weight: 600; }
 .override-control { display: flex; gap: 8px; align-items: center; min-width: 0; }

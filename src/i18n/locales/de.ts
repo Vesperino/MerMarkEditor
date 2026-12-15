@@ -719,6 +719,88 @@ const de: Translations = {
   newFileMarpDesc: 'Folien mit einer Startvorlage',
   marpSeedTitle: 'Titel der Präsentation',
   marpSeedSubtitle: 'Untertitel',
+
+  // Git bar (opt-in, manual)
+  gitBarSetting: 'Git-Leiste',
+  gitBarSettingHint: 'Zeigt Branch, Synchronisieren, Commit und Push in der Seitenleiste. Nichts läuft automatisch: Es gibt kein Abrufen, Aktualisieren, Committen oder Pushen, bevor Sie klicken.',
+  gitBarLabel: 'Git',
+  gitBranchLabel: 'Branch',
+  gitSync: 'Synchronisieren',
+  gitSyncTitle: 'Änderungen vom Remote abrufen und den Branch aktualisieren, wenn es sicher ist',
+  gitCommit: 'Commit…',
+  gitCommitTitle: 'Dateien auswählen und lokal committen',
+  gitPush: 'Push',
+  gitPushTitle: 'Lokale Commits veröffentlichen',
+  gitStateClean: 'Keine lokalen Änderungen',
+  gitStateDirty: 'Lokale Änderungen',
+  gitAheadTitle: (n: number) => `${n} Commit(s) noch nicht gepusht`,
+  gitBehindTitle: (n: number) => `${n} neue(r) Commit(s) auf dem Remote`,
+  gitNoRepo: 'Kein Git-Repository in diesem Arbeitsbereich.',
+  gitSwitched: (branch: string) => `Zu ${branch} gewechselt.`,
+  gitSyncMessage: (outcome: string) => {
+    switch (outcome) {
+      case 'pulled': return 'Vom Remote aktualisiert.';
+      case 'behind_dirty': return 'Der Remote hat neue Commits, aber Sie haben lokale Änderungen. Committen oder verwerfen Sie diese zuerst; es wurde nichts geändert.';
+      case 'behind_unsaved': return 'Der Remote hat neue Commits. Speichern Sie zuerst Ihre geöffneten Dateien; es wurde nichts geändert.';
+      case 'no_upstream': return 'Abgerufen. Dieser Branch ist noch nicht veröffentlicht.';
+      case 'pull_failed': return 'Der Branch konnte nicht automatisch aktualisiert werden (Verläufe auseinandergelaufen?). Es wurde nichts geändert.';
+      default: return 'Bereits auf dem neuesten Stand.';
+    }
+  },
+  gitCommitDialogTitle: 'Änderungen committen',
+  gitCommitMessageLabel: 'Commit-Nachricht',
+  gitCommitMessagePlaceholder: 'Beschreiben Sie Ihre Änderungen',
+  gitCommitFilesLabel: 'Zu committende Dateien',
+  gitCommitSelectAll: 'Alle auswählen',
+  gitCommitSelectNone: 'Keine auswählen',
+  gitCommitSelectedCount: (selected: number, total: number) => `${selected} von ${total} ausgewählt`,
+  gitCommitHint: 'Dateien, die Sie in dieser Sitzung in MerMark gespeichert haben, sind vorausgewählt. Nur angehakte Dateien werden committet. Es wird nichts gepusht.',
+  gitCommitNoChanges: 'Es gibt keine geänderten Dateien.',
+  gitCommitTruncated: 'Die Liste ist gekürzt; den Rest bitte außerhalb von MerMark mit Git bearbeiten.',
+  gitCommitConfirm: 'Committen',
+  gitCommitMessageRequired: 'Eine Commit-Nachricht ist erforderlich',
+  gitChangeKind: (code: string) => {
+    switch (code) {
+      case 'M': return 'Geändert';
+      case 'A': return 'Hinzugefügt';
+      case 'D': return 'Gelöscht';
+      case 'R': return 'Umbenannt';
+      case 'C': return 'Kopiert';
+      case 'T': return 'Typ geändert';
+      case 'U': return 'Konflikt (außerhalb von MerMark lösen)';
+      case '?': return 'Neu (nicht verfolgt)';
+      default: return code;
+    }
+  },
+  gitCommitted: 'Lokal committet. Mit Push veröffentlichen.',
+  gitPushed: 'Gepusht.',
+  gitPushConfirmTitle: 'Auf den Remote pushen?',
+  gitPushConfirmMessage: (branch: string, ahead: number) => `${ahead} lokale(n) Commit(s) auf „${branch}“ auf den Remote veröffentlichen.`,
+  gitPushProtectedWarning: (branch: string) => `„${branch}“ ist ein Hauptbranch. Andere verlassen sich möglicherweise darauf.`,
+  gitPushNewBranchMessage: (branch: string) => `Den neuen Branch „${branch}“ auf dem Remote veröffentlichen.`,
+  gitPushConfirm: 'Pushen',
+  gitErrorMessage: (code: string) => {
+    switch (code) {
+      case 'path_outside_workspace': return 'Dieser Ordner ist kein geöffneter Arbeitsbereich.';
+      case 'invalid_path': return 'Der Arbeitsbereichsordner konnte nicht gelesen werden.';
+      case 'git_not_found': return 'Git ist nicht installiert oder nicht im PATH.';
+      case 'git_spawn_failed': return 'Git konnte nicht gestartet werden.';
+      case 'timeout': return 'Git hat zu lange gebraucht und wurde gestoppt.';
+      case 'not_a_repo': return 'Kein Git-Repository in diesem Arbeitsbereich.';
+      case 'operation_in_progress': return 'Ein Merge, Rebase oder Ähnliches läuft. Schließen Sie es zuerst außerhalb von MerMark ab.';
+      case 'invalid_branch': return 'Dieser Branch ist nicht verfügbar.';
+      case 'no_remote': return 'Dieses Repository hat keinen Remote.';
+      case 'detached_head': return 'Sie befinden sich auf keinem Branch (detached HEAD).';
+      case 'empty_message': return 'Eine Commit-Nachricht ist erforderlich.';
+      case 'nothing_selected': return 'Wählen Sie mindestens eine Datei aus.';
+      case 'unknown_file': return 'Eine ausgewählte Datei hat keine Änderungen mehr. Aktualisieren Sie und versuchen Sie es erneut.';
+      case 'unmerged_file': return 'Eine ausgewählte Datei hat einen Merge-Konflikt.';
+      case 'nothing_to_commit': return 'Die ausgewählten Dateien enthalten nichts zum Committen.';
+      case 'identity_unknown': return 'Git weiß nicht, wer Sie sind. Setzen Sie zuerst user.name und user.email.';
+      case 'git_failed': return 'Git hat einen Fehler gemeldet.';
+      default: return 'Etwas ist schiefgelaufen.';
+    }
+  },
 };
 
 export default de;

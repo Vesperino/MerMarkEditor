@@ -719,6 +719,88 @@ const en: Translations = {
   newFileMarpDesc: 'Slides with a starter template',
   marpSeedTitle: 'Presentation title',
   marpSeedSubtitle: 'Subtitle',
+
+  // Git bar (opt-in, manual)
+  gitBarSetting: 'Git bar',
+  gitBarSettingHint: 'Shows the branch, Sync, Commit and Push in the sidebar. Nothing runs automatically: no fetch, pull, commit or push happens until you click.',
+  gitBarLabel: 'Git',
+  gitBranchLabel: 'Branch',
+  gitSync: 'Sync',
+  gitSyncTitle: 'Fetch from the remote and update this branch when it is safe',
+  gitCommit: 'Commit…',
+  gitCommitTitle: 'Choose files and commit them locally',
+  gitPush: 'Push',
+  gitPushTitle: 'Publish your local commits',
+  gitStateClean: 'No local changes',
+  gitStateDirty: 'Local changes',
+  gitAheadTitle: (n: number) => `${n} commit(s) not pushed yet`,
+  gitBehindTitle: (n: number) => `${n} new commit(s) on the remote`,
+  gitNoRepo: 'No Git repository in this workspace.',
+  gitSwitched: (branch: string) => `Switched to ${branch}.`,
+  gitSyncMessage: (outcome: string) => {
+    switch (outcome) {
+      case 'pulled': return 'Updated from the remote.';
+      case 'behind_dirty': return 'The remote has new commits, but you have local changes. Commit or discard them first; nothing was changed.';
+      case 'behind_unsaved': return 'The remote has new commits. Save your open files first; nothing was changed.';
+      case 'no_upstream': return 'Fetched. This branch is not published yet.';
+      case 'pull_failed': return 'Could not update this branch automatically (history has diverged?). Nothing was changed.';
+      default: return 'Already up to date.';
+    }
+  },
+  gitCommitDialogTitle: 'Commit changes',
+  gitCommitMessageLabel: 'Commit message',
+  gitCommitMessagePlaceholder: 'Describe your changes',
+  gitCommitFilesLabel: 'Files to commit',
+  gitCommitSelectAll: 'Select all',
+  gitCommitSelectNone: 'Select none',
+  gitCommitSelectedCount: (selected: number, total: number) => `${selected} of ${total} selected`,
+  gitCommitHint: 'Files you saved in MerMark this session are pre-selected. Only ticked files are committed. Nothing is pushed.',
+  gitCommitNoChanges: 'There are no changed files.',
+  gitCommitTruncated: 'The list is shortened; use Git outside MerMark for the rest.',
+  gitCommitConfirm: 'Commit',
+  gitCommitMessageRequired: 'Commit message is required',
+  gitChangeKind: (code: string) => {
+    switch (code) {
+      case 'M': return 'Modified';
+      case 'A': return 'Added';
+      case 'D': return 'Deleted';
+      case 'R': return 'Renamed';
+      case 'C': return 'Copied';
+      case 'T': return 'Type changed';
+      case 'U': return 'Conflict (resolve outside MerMark)';
+      case '?': return 'New (untracked)';
+      default: return code;
+    }
+  },
+  gitCommitted: 'Committed locally. Use Push to publish.',
+  gitPushed: 'Pushed.',
+  gitPushConfirmTitle: 'Push to the remote?',
+  gitPushConfirmMessage: (branch: string, ahead: number) => `Publish ${ahead} local commit(s) on "${branch}" to the remote.`,
+  gitPushProtectedWarning: (branch: string) => `"${branch}" is a main branch. Other people may rely on it.`,
+  gitPushNewBranchMessage: (branch: string) => `Publish the new branch "${branch}" to the remote.`,
+  gitPushConfirm: 'Push',
+  gitErrorMessage: (code: string) => {
+    switch (code) {
+      case 'path_outside_workspace': return 'This folder is not an open workspace.';
+      case 'invalid_path': return 'The workspace folder could not be read.';
+      case 'git_not_found': return 'Git is not installed or not on PATH.';
+      case 'git_spawn_failed': return 'Git could not be started.';
+      case 'timeout': return 'Git took too long and was stopped.';
+      case 'not_a_repo': return 'No Git repository in this workspace.';
+      case 'operation_in_progress': return 'A merge, rebase or similar operation is in progress. Finish it outside MerMark first.';
+      case 'invalid_branch': return 'That branch is not available.';
+      case 'no_remote': return 'This repository has no remote.';
+      case 'detached_head': return 'You are not on a branch (detached HEAD).';
+      case 'empty_message': return 'Commit message is required.';
+      case 'nothing_selected': return 'Select at least one file.';
+      case 'unknown_file': return 'A selected file has no changes any more. Refresh and try again.';
+      case 'unmerged_file': return 'A selected file has a merge conflict.';
+      case 'nothing_to_commit': return 'The selected files have nothing to commit.';
+      case 'identity_unknown': return 'Git does not know who you are. Set user.name and user.email first.';
+      case 'git_failed': return 'Git reported an error.';
+      default: return 'Something went wrong.';
+    }
+  },
 };
 
 export default en;
