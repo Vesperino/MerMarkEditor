@@ -13,12 +13,19 @@ on:
 permissions:
   contents: write
 
+# One release run at a time, so two quick merges cannot both pass the
+# "already published" guard below before either has created its release.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   create-release:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       release_id: ${{ steps.create_release.outputs.id }}
+      publish: ${{ steps.guard.outputs.publish }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -60,8 +67,42 @@ jobs:
           NEW_VERSION="$MAJOR.$MINOR.$PATCH"
           echo "version=$NEW_VERSION" >> $GITHUB_OUTPUT
 
+      # Never publish the same version twice. A second run for an existing tag/release
+      # rebuilds and overwrites its assets and latest.json (0.8.7 was published twice on
+      # 27.11, which broke the macOS updater signature). When the tag or the release for
+      # the version we are about to publish already exists, finish green here: every later
+      # step and the build/verify jobs are skipped and nothing is overwritten.
+      - name: Guard against republishing an existing version
+        id: guard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREPARED: ${{ steps.notes.outputs.prepared }}
+          PREPARED_VERSION: ${{ steps.notes.outputs.version }}
+          BUMPED_VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          if [ "$PREPARED" = "true" ]; then VERSION="$PREPARED_VERSION"; else VERSION="$BUMPED_VERSION"; fi
+          TAG="v${VERSION}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" > /dev/null; then
+            reason="tag ${TAG} already exists"
+          elif out=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" 2>&1); then
+            reason="release ${TAG} already exists"
+          elif printf '%s' "$out" | grep -q 'HTTP 404'; then
+            reason=""
+          else
+            # Unknown answer (network, rate limit, permissions): fail closed, do not publish.
+            echo "::error::Could not check whether release ${TAG} exists: $out"
+            exit 1
+          fi
+          if [ -n "$reason" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Release skipped::${TAG} is already published (${reason}). Nothing was built or overwritten. To ship new code, bump the version and add docs/release-notes/vX.Y.Z/RELEASE_NOTES.md."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "${TAG} is not published yet; continuing."
+          fi
+
       - name: Update version files (legacy fallback)
-        if: steps.notes.outputs.prepared == 'false'
+        if: steps.notes.outputs.prepared == 'false' && steps.guard.outputs.publish == 'true'
         run: |
           NEW="${{ steps.bump.outputs.version }}"
           npm version "$NEW" --no-git-tag-version
@@ -70,7 +111,7 @@ jobs:
           perl -0pi -e "s/(\nname = \"mdreader\"\nversion = \")[^\"]+/\${1}$NEW/" src-tauri/Cargo.lock
 
       - name: Create release-notes stub (legacy fallback)
-        if: steps.notes.outputs.prepared == 'false'
+        if: steps.notes.outputs.prepared == 'false' && steps.guard.outputs.publish == 'true'
         run: |
           NEW="${{ steps.bump.outputs.version }}"
           DIR="docs/release-notes/v${NEW}"
@@ -82,7 +123,7 @@ jobs:
           EOF
 
       - name: Commit version bump (legacy fallback)
-        if: steps.notes.outputs.prepared == 'false'
+        if: steps.notes.outputs.prepared == 'false' && steps.guard.outputs.publish == 'true'
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
@@ -93,6 +134,7 @@ jobs:
 
       - name: Resolve release version
         id: version
+        if: steps.guard.outputs.publish == 'true'
         run: |
           if [ "${{ steps.notes.outputs.prepared }}" = "true" ]; then
             echo "version=${{ steps.notes.outputs.version }}" >> $GITHUB_OUTPUT
@@ -104,6 +146,7 @@ jobs:
 
       - name: Create Release
         id: create_release
+        if: steps.guard.outputs.publish == 'true'
         uses: softprops/action-gh-release@v1
         with:
           tag_name: v${{ steps.version.outputs.version }}
@@ -114,6 +157,7 @@ jobs:
 
   build-tauri:
     needs: create-release
+    if: needs.create-release.outputs.publish == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -240,7 +284,12 @@ jobs:
 
   verify-macos-updater:
     needs: [create-release, build-tauri]
+    # Run even when another platform leg failed (the release is already public), but not
+    # when the republish guard skipped the release or the run was cancelled.
+    if: ${{ !cancelled() && needs.create-release.result == 'success' && needs.create-release.outputs.publish == 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -269,7 +318,14 @@ jobs:
             fi
           done
 
+          # Authenticate the asset download (anonymous API calls share a 60/h rate limit per IP).
+          # curl drops the header when GitHub redirects to another host; only send it to GitHub.
+          case "$archive_url" in
+            https://api.github.com/*|https://github.com/*) ;;
+            *) echo "::error::Unexpected updater archive host: $archive_url"; exit 1 ;;
+          esac
           curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            --header "Authorization: Bearer $GH_TOKEN" \
             --header 'Accept: application/octet-stream' --output mermark.app.tar.gz "$archive_url"
           printf '%s' "$signature" | base64 --decode > updater.minisig
           jq -er '.plugins.updater.pubkey' "$GITHUB_WORKSPACE/src-tauri/tauri.conf.json" \
