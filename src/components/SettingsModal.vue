@@ -24,6 +24,7 @@ const {
   toggleAutoSave,
   setTheme,
   setThemeVariant,
+  setOutlineStyle,
   setCodeTheme,
   setDocumentStyle,
   setDocumentStyleOverride,
@@ -181,6 +182,7 @@ const {
   isCheckingForUpdates,
   noUpdateFound,
   updatesViaFlatpak,
+  portableBuild,
   checkForUpdatesManual,
   downloadAndInstallUpdate,
 } = useAutoUpdate();
@@ -595,6 +597,32 @@ onUnmounted(() => {
               </div>
             </div>
 
+            <div class="setting-row">
+              <span id="document-outline-label" class="setting-label">{{ t.documentOutline }}</span>
+              <div class="setting-control">
+                <div class="toggle-group" role="group" aria-labelledby="document-outline-label">
+                  <button
+                    type="button"
+                    class="toggle-option"
+                    :class="{ active: settings.outlineStyle === 'hover' }"
+                    :aria-pressed="settings.outlineStyle === 'hover'"
+                    @click="setOutlineStyle('hover')"
+                  >
+                    {{ t.outlineStyleHover }}
+                  </button>
+                  <button
+                    type="button"
+                    class="toggle-option"
+                    :class="{ active: settings.outlineStyle === 'panel' }"
+                    :aria-pressed="settings.outlineStyle === 'panel'"
+                    @click="setOutlineStyle('panel')"
+                  >
+                    {{ t.outlineStylePanel }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <!-- Application chrome only; document rendering belongs to Editor. -->
             <div class="setting-row">
               <label class="setting-label">{{ t.themeVariantLabel }}</label>
@@ -1004,8 +1032,9 @@ onUnmounted(() => {
                   :disabled="isUpdating"
                   @click="downloadAndInstallUpdate()"
                 >
-                  {{ isUpdating ? t.updating : t.updateNow }}
+                  {{ isUpdating ? t.updating : portableBuild ? t.downloadPortable : t.updateNow }}
                 </button>
+                <span v-if="portableBuild" class="update-status">{{ t.portableUpdateNote }}</span>
                 <div v-if="isUpdating" class="update-progress-bar">
                   <div class="update-progress-fill" :style="{ width: updateProgress + '%' }"></div>
                 </div>
