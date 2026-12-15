@@ -161,6 +161,117 @@ describe('holdScrollRatio', () => {
   });
 });
 
+describe('holdScrollRatio exit paths', () => {
+  let now = 0;
+  let rafQueue: FrameRequestCallback[] = [];
+  let cancelRaf: ReturnType<typeof vi.spyOn>;
+
+  const setup = (height = () => 1000) => {
+    now = 0;
+    rafQueue = [];
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    cancelRaf = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    Object.defineProperties(el, {
+      scrollTop: { value: 0, writable: true },
+      scrollHeight: { get: height },
+      clientHeight: { value: 200 },
+    });
+    return el;
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('stops at maxMs even while layout keeps changing', () => {
+    let height = 1000;
+    const el = setup(() => height);
+    const onDone = vi.fn();
+    holdScrollRatio([() => el], 0.5, { quietMs: 250, maxMs: 100, onDone });
+    for (const t of [30, 60, 90]) {
+      height += 100;
+      now = t;
+      rafQueue.shift()?.(now);
+      expect(rafQueue.length).toBe(1);
+    }
+    height += 100;
+    now = 120;
+    rafQueue.shift()?.(now);
+    expect(rafQueue.length).toBe(0);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops when the element gets detached', () => {
+    const el = setup();
+    const onDone = vi.fn();
+    holdScrollRatio([() => el], 0.5, { onDone });
+    el.remove();
+    now = 16;
+    rafQueue.shift()?.(now);
+    expect(rafQueue.length).toBe(0);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['keydown', 'touchstart', 'pointerdown'])('cancels on %s and removes listeners', (type) => {
+    const el = setup();
+    const removeSpy = vi.spyOn(el, 'removeEventListener');
+    const onDone = vi.fn();
+    holdScrollRatio([() => el], 0.5, { onDone });
+    expect(el.scrollTop).toBe(400);
+    el.dispatchEvent(new Event(type));
+    expect(cancelRaf).toHaveBeenCalled();
+    expect(removeSpy).toHaveBeenCalledWith(type, expect.any(Function));
+    expect(onDone).toHaveBeenCalledTimes(1);
+    el.scrollTop = 50;
+    now = 16;
+    rafQueue.shift()?.(now);
+    expect(el.scrollTop).toBe(50);
+  });
+
+  it('keeps keyboard scrolling mirrored when sync is attached from onDone', () => {
+    const code = setup();
+    const preview = document.createElement('div');
+    document.body.appendChild(preview);
+    Object.defineProperties(preview, {
+      scrollTop: { value: 0, writable: true },
+      scrollHeight: { value: 1000 },
+      clientHeight: { value: 200 },
+    });
+    const sync = useScrollSync();
+    holdScrollRatio([() => code, () => preview], 0.5, {
+      quietMs: 100,
+      onDone: () => sync.attach(code, preview),
+    });
+    // Programmatic hold scrolls were applied before attach; no ownership yet.
+    code.dispatchEvent(new Event('scroll'));
+    now = 150;
+    rafQueue.shift()?.(now);
+    expect(rafQueue.length).toBe(0);
+
+    // Keyboard-only scroll in the preview (no wheel/pointer intent) must mirror.
+    preview.scrollTop = 100;
+    preview.dispatchEvent(new Event('scroll'));
+    expect(code.scrollTop).toBe(100);
+  });
+
+  it('does not call onDone when cancelled through the returned function', () => {
+    const el = setup();
+    const onDone = vi.fn();
+    const cancel = holdScrollRatio([() => el], 0.5, { onDone });
+    cancel();
+    cancel();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(cancelRaf).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('useScrollSync', () => {
   const defineScrollMetrics = (
     element: HTMLElement,

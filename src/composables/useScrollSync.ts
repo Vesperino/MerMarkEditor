@@ -49,6 +49,8 @@ const SCROLL_HOLD_CANCEL_EVENTS = ['wheel', 'pointerdown', 'keydown', 'touchstar
 export interface HoldScrollRatioOptions {
   quietMs?: number;
   maxMs?: number;
+  /** Called once when the hold ends by itself or on user interaction (not on the returned cancel). */
+  onDone?: () => void;
 }
 
 /**
@@ -72,7 +74,7 @@ export function holdScrollRatio(
   const bound = new Set<HTMLElement>();
   const lastMaxScroll = new WeakMap<HTMLElement, number>();
 
-  const stop = () => {
+  const finish = (notify: boolean) => {
     if (stopped) return;
     stopped = true;
     if (frame) {
@@ -85,7 +87,9 @@ export function holdScrollRatio(
       }
     }
     bound.clear();
+    if (notify) options.onDone?.();
   };
+  const stop = () => finish(true);
 
   const step = () => {
     if (stopped) return;
@@ -133,7 +137,7 @@ export function holdScrollRatio(
   };
 
   step();
-  return stop;
+  return () => finish(false);
 }
 
 export interface ScrollSync {

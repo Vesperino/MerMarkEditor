@@ -976,18 +976,25 @@ const toggleSplitEditor = async () => {
     enterSplitEditor(html);
     splitEditorActive.value = true;
     await nextTick();
-    const codeEl = document.querySelector<HTMLElement>('.split-editor-code .cm-scroller');
-    const previewEl = document.querySelector<HTMLElement>('.split-editor-preview .editor-container');
+    const attachSplitScrollSync = () => {
+      const codeEl = document.querySelector<HTMLElement>('.split-editor-code .cm-scroller');
+      const previewEl = document.querySelector<HTMLElement>('.split-editor-preview .editor-container');
+      if (codeEl && previewEl) scrollSync.attach(codeEl, previewEl);
+    };
     if (initialScrollRatio > 0) {
+      // Attach only after the programmatic scrolling settles, so its synthetic
+      // scroll events cannot claim pane ownership before the user interacts.
       cancelSplitScrollHold = holdScrollRatio(
         [
           () => document.querySelector<HTMLElement>('.split-editor-code .cm-scroller'),
           () => document.querySelector<HTMLElement>('.split-editor-preview .editor-container'),
         ],
         initialScrollRatio,
+        { onDone: attachSplitScrollSync },
       );
+    } else {
+      attachSplitScrollSync();
     }
-    if (codeEl && previewEl) scrollSync.attach(codeEl, previewEl);
     isLoadingContent.value = false;
     return;
   }
