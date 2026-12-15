@@ -3,7 +3,7 @@ import { readTextFile } from '@tauri-apps/plugin-fs';
 import { markdownToHtml, htmlToMarkdown } from '../utils/markdown-converter';
 import { generateDiff, type DiffLine, type DiffStats } from './useDiffPreview';
 import { useFileWatcher } from './useFileWatcher';
-import { scrollTopFromRatio } from './useScrollSync';
+import { scrollRatioOf, scrollTopFromRatio } from './useScrollSync';
 import { DOM_SELECTORS, TIMING, MAX_DOM_RESTORE_ATTEMPTS } from '../constants';
 import { t } from '../i18n';
 import type { Tab } from './useTabs';
@@ -16,11 +16,6 @@ import type { Tab } from './useTabs';
 // there. Wire those modes here once code-view/split reload actually re-seeds.
 const getActiveScrollContainer = (): HTMLElement | null =>
   document.querySelector<HTMLElement>(DOM_SELECTORS.ACTIVE_EDITOR_CONTAINER);
-
-const getScrollRatio = (el: HTMLElement): number => {
-  const max = el.scrollHeight - el.clientHeight;
-  return max > 0 ? el.scrollTop / max : 0;
-};
 
 // Content was just rebuilt; the container may not have its final scrollHeight
 // for a few frames. Retry until it can honour the target or attempts run out.
@@ -121,7 +116,7 @@ export function useFileReload(options: UseFileReloadOptions) {
 
     // Capture the user's LIVE scroll position before the DOM is rebuilt.
     const container = isActive ? getActiveScrollContainer() : null;
-    const savedRatio = container ? getScrollRatio(container) : 0;
+    const savedRatio = container ? scrollRatioOf(container) : 0;
 
     tab.content = htmlContent;
     tab.originalMarkdown = newContent;
