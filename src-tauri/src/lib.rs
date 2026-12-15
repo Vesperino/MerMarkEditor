@@ -9,6 +9,7 @@ use font_kit::source::SystemSource;
 
 mod ai;
 mod flatpak;
+mod git;
 mod portable;
 #[cfg(target_os = "macos")]
 mod macos_documents;
@@ -638,6 +639,8 @@ async fn read_workspace_tree(app: tauri::AppHandle, root: String) -> Result<Work
     app.fs_scope()
         .allow_directory(&scoped_path, true)
         .map_err(|e| format!("allow workspace {}: {}", root, e))?;
+    // The Git bar may only run inside folders the user opened as a workspace.
+    git::register_workspace_root(&scoped_path);
 
     // Walking a large folder is CPU/IO bound and can take seconds. Run it on
     // tokio's blocking pool so the Tauri command thread (and the renderer
@@ -1186,6 +1189,11 @@ pub fn run() {
             classify_paths,
             reveal_in_os,
             search_workspace_content,
+            git::git_get_context,
+            git::git_checkout_branch,
+            git::git_sync,
+            git::git_commit,
+            git::git_push,
             ai_health_check,
             ai_ollama_models,
             ai_openai_models,

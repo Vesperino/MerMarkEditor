@@ -719,6 +719,88 @@ const ja: Translations = {
   newFileMarpDesc: 'テンプレート付きのスライド',
   marpSeedTitle: 'プレゼンテーションのタイトル',
   marpSeedSubtitle: 'サブタイトル',
+
+  // Git bar (opt-in, manual)
+  gitBarSetting: 'Git バー',
+  gitBarSettingHint: 'サイドバーにブランチと「同期」「コミット」「プッシュ」を表示します。自動では何も実行されません。クリックするまで、フェッチ、プル、コミット、プッシュは行われません。',
+  gitBarLabel: 'Git',
+  gitBranchLabel: 'ブランチ',
+  gitSync: '同期',
+  gitSyncTitle: 'リモートから取得し、安全な場合にこのブランチを更新します',
+  gitCommit: 'コミット…',
+  gitCommitTitle: 'ファイルを選んでローカルにコミットします',
+  gitPush: 'プッシュ',
+  gitPushTitle: 'ローカルのコミットを公開します',
+  gitStateClean: 'ローカルの変更なし',
+  gitStateDirty: 'ローカルの変更あり',
+  gitAheadTitle: (n: number) => `未プッシュのコミット: ${n} 件`,
+  gitBehindTitle: (n: number) => `リモートの新しいコミット: ${n} 件`,
+  gitNoRepo: 'このワークスペースには Git リポジトリがありません。',
+  gitSwitched: (branch: string) => `${branch} に切り替えました。`,
+  gitSyncMessage: (outcome: string) => {
+    switch (outcome) {
+      case 'pulled': return 'リモートから更新しました。';
+      case 'behind_dirty': return 'リモートに新しいコミットがありますが、ローカルに変更があります。先にコミットまたは破棄してください。何も変更していません。';
+      case 'behind_unsaved': return 'リモートに新しいコミットがあります。先に開いているファイルを保存してください。何も変更していません。';
+      case 'no_upstream': return '取得しました。このブランチはまだ公開されていません。';
+      case 'pull_failed': return 'ブランチを自動更新できませんでした（履歴が分岐している可能性があります）。何も変更していません。';
+      default: return '最新の状態です。';
+    }
+  },
+  gitCommitDialogTitle: '変更をコミット',
+  gitCommitMessageLabel: 'コミットメッセージ',
+  gitCommitMessagePlaceholder: '変更内容を入力してください',
+  gitCommitFilesLabel: 'コミットするファイル',
+  gitCommitSelectAll: 'すべて選択',
+  gitCommitSelectNone: '選択を解除',
+  gitCommitSelectedCount: (selected: number, total: number) => `${total} 件中 ${selected} 件を選択`,
+  gitCommitHint: 'このセッションで MerMark から保存したファイルが最初から選択されています。チェックしたファイルだけがコミットされます。プッシュはされません。',
+  gitCommitNoChanges: '変更されたファイルはありません。',
+  gitCommitTruncated: '一覧は省略されています。残りは MerMark の外で Git を使って処理してください。',
+  gitCommitConfirm: 'コミット',
+  gitCommitMessageRequired: 'コミットメッセージは必須です',
+  gitChangeKind: (code: string) => {
+    switch (code) {
+      case 'M': return '変更';
+      case 'A': return '追加';
+      case 'D': return '削除';
+      case 'R': return '名前変更';
+      case 'C': return 'コピー';
+      case 'T': return '種類の変更';
+      case 'U': return '競合（MerMark の外で解決してください）';
+      case '?': return '新規（未追跡）';
+      default: return code;
+    }
+  },
+  gitCommitted: 'ローカルにコミットしました。公開するには「プッシュ」を使ってください。',
+  gitPushed: 'プッシュしました。',
+  gitPushConfirmTitle: 'リモートにプッシュしますか？',
+  gitPushConfirmMessage: (branch: string, ahead: number) => `「${branch}」のローカルコミット ${ahead} 件をリモートに公開します。`,
+  gitPushProtectedWarning: (branch: string) => `「${branch}」はメインのブランチです。他の人が利用している可能性があります。`,
+  gitPushNewBranchMessage: (branch: string) => `新しいブランチ「${branch}」をリモートに公開します。`,
+  gitPushConfirm: 'プッシュ',
+  gitErrorMessage: (code: string) => {
+    switch (code) {
+      case 'path_outside_workspace': return 'このフォルダーは開いているワークスペースではありません。';
+      case 'invalid_path': return 'ワークスペースのフォルダーを読み取れませんでした。';
+      case 'git_not_found': return 'Git がインストールされていないか、PATH にありません。';
+      case 'git_spawn_failed': return 'Git を起動できませんでした。';
+      case 'timeout': return 'Git の処理に時間がかかりすぎたため停止しました。';
+      case 'not_a_repo': return 'このワークスペースには Git リポジトリがありません。';
+      case 'operation_in_progress': return 'マージやリベースなどの操作が進行中です。先に MerMark の外で完了してください。';
+      case 'invalid_branch': return 'そのブランチは使用できません。';
+      case 'no_remote': return 'このリポジトリにはリモートがありません。';
+      case 'detached_head': return 'どのブランチにもいません（detached HEAD）。';
+      case 'empty_message': return 'コミットメッセージは必須です。';
+      case 'nothing_selected': return 'ファイルを 1 つ以上選択してください。';
+      case 'unknown_file': return '選択したファイルに変更がなくなりました。更新してもう一度お試しください。';
+      case 'unmerged_file': return '選択したファイルにマージの競合があります。';
+      case 'nothing_to_commit': return '選択したファイルにコミットする内容がありません。';
+      case 'identity_unknown': return 'Git があなたを識別できません。先に user.name と user.email を設定してください。';
+      case 'git_failed': return 'Git がエラーを返しました。';
+      default: return '問題が発生しました。';
+    }
+  },
 };
 
 export default ja;

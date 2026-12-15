@@ -1,0 +1,1060 @@
+//! Opt-in Git bar backend.
+//!
+//! Design rules (owner requirements for #188):
+//! - Nothing here runs by itself: every command is called by the UI only after
+//!   the user enabled the Git bar and, for network/commit/push, clicked a button.
+//! - A command only works for a folder the user opened as a workspace
+//!   (`register_workspace_root`, called from `read_workspace_tree`).
+//! - Reads never touch the network and never take git's optional locks.
+//! - A commit contains only the files the user selected; there is no `add -A`.
+//! - Every git process is spawned without a console window on Windows, never
+//!   prompts, and is killed when it runs longer than its time limit.
+//! - Errors are machine-readable codes, so the UI can translate them.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
+/// Commit may run the repository's own hooks (pre-commit, ...), so it gets more time.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(120);
+/// Upper bound for what we read from one git process (a status of a huge tree).
+const MAX_OUTPUT_BYTES: u64 = 32 * 1024 * 1024;
+/// How many changed files are sent to the UI; `dirty` and commit validation use the full list.
+const MAX_CHANGES_SENT: usize = 500;
+const MAX_DETAIL_CHARS: usize = 2000;
+
+// ============== Errors ==============
+
+/// Serialized to the frontend as `{ code, detail? }`; the UI maps `code` to a
+/// translated message and shows `detail` (raw git output) as secondary text.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct GitError {
+    pub code: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl GitError {
+    fn new(code: &'static str) -> Self {
+        Self { code, detail: None }
+    }
+
+    fn with(code: &'static str, detail: impl Into<String>) -> Self {
+        let mut detail: String = detail.into();
+        if detail.chars().count() > MAX_DETAIL_CHARS {
+            detail = detail.chars().take(MAX_DETAIL_CHARS).collect();
+        }
+        Self { code, detail: Some(detail) }
+    }
+}
+
+type GitResult<T> = Result<T, GitError>;
+
+// ============== Workspace scope ==============
+
+/// Workspace roots the user opened in this session (canonical paths).
+static WORKSPACE_ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Remember a workspace root. Called when its tree is loaded, i.e. when the
+/// user opened the folder.
+pub fn register_workspace_root(canonical_root: &Path) {
+    if let Ok(mut roots) = WORKSPACE_ROOTS.lock() {
+        if !roots.iter().any(|r| r == canonical_root) {
+            roots.push(canonical_root.to_path_buf());
+        }
+    }
+}
+
+fn is_within_roots(canonical: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| canonical.starts_with(root))
+}
+
+/// The folder a git command may run in: an existing directory that is (inside)
+/// a workspace the user opened. Returns the path as given (not the `\\?\` form).
+fn resolve_workspace_dir(path: &str) -> GitResult<PathBuf> {
+    let requested = PathBuf::from(path);
+    let canonical = std::fs::canonicalize(&requested).map_err(|_| GitError::new("invalid_path"))?;
+    if !canonical.is_dir() {
+        return Err(GitError::new("invalid_path"));
+    }
+    let allowed = WORKSPACE_ROOTS
+        .lock()
+        .map(|roots| is_within_roots(&canonical, &roots))
+        .unwrap_or(false);
+    if !allowed {
+        return Err(GitError::new("path_outside_workspace"));
+    }
+    Ok(requested)
+}
+
+// ============== Running git ==============
+
+struct GitOutput {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn git_command(cwd: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(cwd)
+        // A repository's own config must not run programs for read-only calls
+        // (core.fsmonitor), and `ext::` remotes can run arbitrary commands.
+        .args(["-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"])
+        .args(args)
+        // Do not take optional locks (index refresh) so we never collide with an IDE or terminal.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        // Never wait for a password or a confirmation: fail instead of hanging.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        // Stable English output, so a failure is shown the same way everywhere.
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // No flashing console window on Windows (same helper the AI CLI uses).
+    crate::ai::cli::hide_console_std(&mut cmd);
+    cmd
+}
+
+fn drain<R: Read + Send + 'static>(reader: Option<R>) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(r) = reader {
+            let _ = r.take(MAX_OUTPUT_BYTES).read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(target_os = "windows")]
+    {
+        // git spawns helpers (ssh, git-remote-https); kill the whole tree.
+        let mut tk = Command::new("taskkill");
+        tk.args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        crate::ai::cli::hide_console_std(&mut tk);
+        let _ = tk.status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Run git and return its output whatever the exit status; only a spawn
+/// failure or a timeout is an `Err`.
+fn run_git_raw(cwd: &Path, args: &[&str], timeout: Duration) -> GitResult<GitOutput> {
+    let mut child = git_command(cwd, args).spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            GitError::new("git_not_found")
+        } else {
+            GitError::with("git_spawn_failed", e.to_string())
+        }
+    })?;
+    let out_rx = drain(child.stdout.take());
+    let err_rx = drain(child.stderr.take());
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => return Err(GitError::with("git_spawn_failed", e.to_string())),
+        }
+        if Instant::now() >= deadline {
+            kill_process_tree(&mut child);
+            return Err(GitError::new("timeout"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+
+    let grace = Duration::from_secs(5);
+    let stdout = out_rx.recv_timeout(grace).unwrap_or_default();
+    let stderr = err_rx.recv_timeout(grace).unwrap_or_default();
+    Ok(GitOutput {
+        success: status.success(),
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+    })
+}
+
+/// Run git and require exit status 0; a failure carries git's own message.
+fn run_git(cwd: &Path, args: &[&str], timeout: Duration) -> GitResult<String> {
+    let out = run_git_raw(cwd, args, timeout)?;
+    if out.success {
+        return Ok(out.stdout);
+    }
+    let detail = if out.stderr.trim().is_empty() { out.stdout } else { out.stderr };
+    Err(GitError::with("git_failed", detail.trim()))
+}
+
+// ============== Status parsing ==============
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitChange {
+    /// Path relative to the repository root, `/`-separated. Untracked folders end with `/`.
+    pub path: String,
+    /// Previous path of a staged rename/copy.
+    pub orig_path: Option<String>,
+    /// One letter: M modified, A added, D deleted, R renamed, C copied, T type change, U unmerged, ? untracked.
+    pub code: String,
+    /// Absolute path (repository root + `path`), for matching against the editor's files.
+    pub abs_path: String,
+}
+
+#[derive(Debug, Default, PartialEq)]
+struct ParsedStatus {
+    head: Option<String>,
+    oid: Option<String>,
+    upstream: Option<String>,
+    ahead: u32,
+    behind: u32,
+    changes: Vec<GitChange>,
+}
+
+fn summarize_code(xy: &str) -> String {
+    let mut chars = xy.chars();
+    let x = chars.next().unwrap_or('.');
+    let y = chars.next().unwrap_or('.');
+    if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+        return "U".to_string();
+    }
+    let pick = if y != '.' && y != ' ' { y } else { x };
+    pick.to_string()
+}
+
+/// Parse `git status --porcelain=v2 --branch -z` (see git-status(1)).
+fn parse_status_v2(raw: &str, repo_root: &str) -> ParsedStatus {
+    let root = repo_root.trim_end_matches(['/', '\\']);
+    let abs = |rel: &str| format!("{}/{}", root, rel);
+    let mut parsed = ParsedStatus::default();
+    let mut records = raw.split('\0').filter(|r| !r.is_empty());
+
+    while let Some(rec) = records.next() {
+        if let Some(header) = rec.strip_prefix("# ") {
+            if let Some(v) = header.strip_prefix("branch.head ") {
+                parsed.head = Some(v.to_string());
+            } else if let Some(v) = header.strip_prefix("branch.oid ") {
+                parsed.oid = Some(v.to_string());
+            } else if let Some(v) = header.strip_prefix("branch.upstream ") {
+                parsed.upstream = Some(v.to_string());
+            } else if let Some(v) = header.strip_prefix("branch.ab ") {
+                let mut it = v.split_whitespace();
+                parsed.ahead = it.next().and_then(|s| s.trim_start_matches('+').parse().ok()).unwrap_or(0);
+                parsed.behind = it.next().and_then(|s| s.trim_start_matches('-').parse().ok()).unwrap_or(0);
+            }
+            continue;
+        }
+        let kind = rec.as_bytes().first().copied().unwrap_or(b' ');
+        match kind {
+            b'1' => {
+                let f: Vec<&str> = rec.splitn(9, ' ').collect();
+                if f.len() == 9 {
+                    parsed.changes.push(GitChange {
+                        path: f[8].to_string(),
+                        orig_path: None,
+                        code: summarize_code(f[1]),
+                        abs_path: abs(f[8]),
+                    });
+                }
+            }
+            b'2' => {
+                let f: Vec<&str> = rec.splitn(10, ' ').collect();
+                // The original path is the next NUL-separated record.
+                let orig = records.next().map(str::to_string);
+                if f.len() == 10 {
+                    parsed.changes.push(GitChange {
+                        path: f[9].to_string(),
+                        orig_path: orig,
+                        code: summarize_code(f[1]),
+                        abs_path: abs(f[9]),
+                    });
+                }
+            }
+            b'u' => {
+                let f: Vec<&str> = rec.splitn(11, ' ').collect();
+                if f.len() == 11 {
+                    parsed.changes.push(GitChange {
+                        path: f[10].to_string(),
+                        orig_path: None,
+                        code: "U".to_string(),
+                        abs_path: abs(f[10]),
+                    });
+                }
+            }
+            b'?' => {
+                if let Some(p) = rec.strip_prefix("? ") {
+                    parsed.changes.push(GitChange {
+                        path: p.to_string(),
+                        orig_path: None,
+                        code: "?".to_string(),
+                        abs_path: abs(p),
+                    });
+                }
+            }
+            _ => {} // ignored files ("!") and unknown records
+        }
+    }
+    parsed
+}
+
+// ============== Context ==============
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitContext {
+    repo_root: String,
+    current_branch: String,
+    branches: Vec<String>,
+    tracking_branch: Option<String>,
+    /// True when the workspace folder has uncommitted changes.
+    dirty: bool,
+    ahead: u32,
+    behind: u32,
+    operation_in_progress: bool,
+    /// Changed files inside the workspace folder (capped at `MAX_CHANGES_SENT`).
+    changes: Vec<GitChange>,
+    changes_truncated: bool,
+}
+
+struct RepoInfo {
+    repo_root: String,
+    git_dir: PathBuf,
+}
+
+/// `None` when the folder is not inside a git working tree (exit status, not message text).
+fn repo_info(cwd: &Path) -> GitResult<Option<RepoInfo>> {
+    let out = run_git_raw(cwd, &["rev-parse", "--show-toplevel", "--absolute-git-dir"], LOCAL_TIMEOUT)?;
+    if !out.success {
+        return Ok(None);
+    }
+    let mut lines = out.stdout.lines().map(str::trim).filter(|l| !l.is_empty());
+    match (lines.next(), lines.next()) {
+        (Some(root), Some(dir)) => Ok(Some(RepoInfo { repo_root: root.to_string(), git_dir: PathBuf::from(dir) })),
+        _ => Ok(None),
+    }
+}
+
+fn operation_in_progress(git_dir: &Path) -> bool {
+    ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG"]
+        .iter()
+        .any(|marker| git_dir.join(marker).exists())
+}
+
+fn local_branches(cwd: &Path) -> GitResult<Vec<String>> {
+    // lstrip=2 (not `short`) so a tag with the same name cannot turn "foo" into "heads/foo".
+    let out = run_git(cwd, &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"], LOCAL_TIMEOUT)?;
+    Ok(out.lines().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect())
+}
+
+/// Status of the workspace folder only (`-- .`), read-only and offline.
+fn read_status(cwd: &Path, info: &RepoInfo) -> GitResult<ParsedStatus> {
+    let raw = run_git(
+        cwd,
+        &["--literal-pathspecs", "status", "--porcelain=v2", "--branch", "-z", "--", "."],
+        LOCAL_TIMEOUT,
+    )?;
+    Ok(parse_status_v2(&raw, &info.repo_root))
+}
+
+fn build_context(cwd: &Path, info: RepoInfo, status: ParsedStatus) -> GitResult<GitContext> {
+    let branches = local_branches(cwd)?;
+    let detached = status.head.as_deref() == Some("(detached)");
+    let current_branch = if detached {
+        status.oid.as_deref().map(|o| o.chars().take(7).collect()).unwrap_or_else(|| "HEAD".to_string())
+    } else {
+        status.head.clone().unwrap_or_else(|| "HEAD".to_string())
+    };
+    let dirty = !status.changes.is_empty();
+    let changes_truncated = status.changes.len() > MAX_CHANGES_SENT;
+    let mut changes = status.changes;
+    changes.truncate(MAX_CHANGES_SENT);
+    Ok(GitContext {
+        operation_in_progress: operation_in_progress(&info.git_dir),
+        repo_root: info.repo_root,
+        current_branch,
+        branches,
+        tracking_branch: status.upstream,
+        dirty,
+        ahead: status.ahead,
+        behind: status.behind,
+        changes,
+        changes_truncated,
+    })
+}
+
+fn collect_context(cwd: &Path) -> GitResult<Option<GitContext>> {
+    let Some(info) = repo_info(cwd)? else { return Ok(None) };
+    let status = read_status(cwd, &info)?;
+    build_context(cwd, info, status).map(Some)
+}
+
+fn require_context(cwd: &Path) -> GitResult<GitContext> {
+    collect_context(cwd)?.ok_or_else(|| GitError::new("not_a_repo"))
+}
+
+// ============== Validation ==============
+
+/// A branch the user may switch to: it must be one of the repository's local
+/// branches (so a file name or an option such as `--force` is never accepted).
+fn validate_branch(branch: &str, known: &[String]) -> GitResult<String> {
+    let name = branch.trim();
+    if name.is_empty() || name.starts_with('-') || name.contains('\0') || !known.iter().any(|b| b == name) {
+        return Err(GitError::new("invalid_branch"));
+    }
+    Ok(name.to_string())
+}
+
+/// Files the user selected must be entries of the current status (so only
+/// really changed files inside the workspace can be staged). Returns the
+/// entries to add and the pathspecs for the commit (renames include the old path).
+fn select_changes<'a>(selected: &[String], all: &'a [GitChange]) -> GitResult<Vec<&'a GitChange>> {
+    if selected.is_empty() {
+        return Err(GitError::new("nothing_selected"));
+    }
+    let mut chosen: Vec<&GitChange> = Vec::new();
+    for rel in selected {
+        let change = all.iter().find(|c| &c.path == rel).ok_or_else(|| GitError::with("unknown_file", rel.clone()))?;
+        if change.code == "U" {
+            return Err(GitError::with("unmerged_file", rel.clone()));
+        }
+        if !chosen.iter().any(|c| c.path == change.path) {
+            chosen.push(change);
+        }
+    }
+    Ok(chosen)
+}
+
+/// Pick the remote to publish a new branch to: `origin`, else the first one.
+fn pick_remote(remotes: &str) -> Option<String> {
+    let names: Vec<&str> = remotes.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
+    names.iter().find(|n| **n == "origin").or_else(|| names.first()).map(|s| s.to_string())
+}
+
+// ============== Commands ==============
+
+/// Result of an explicit Sync click.
+#[derive(Debug, Serialize)]
+pub struct GitSyncResult {
+    state: GitContext,
+    /// up_to_date | pulled | no_upstream | behind_dirty | behind_unsaved | pull_failed
+    outcome: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detail: Option<String>,
+}
+
+async fn blocking<T, F>(f: F) -> GitResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> GitResult<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| GitError::with("internal", e.to_string()))?
+}
+
+fn context_impl(path: &str) -> GitResult<Option<GitContext>> {
+    collect_context(&resolve_workspace_dir(path)?)
+}
+
+fn checkout_impl(path: &str, branch: &str) -> GitResult<GitContext> {
+    let cwd = resolve_workspace_dir(path)?;
+    let ctx = require_context(&cwd)?;
+    if ctx.operation_in_progress {
+        return Err(GitError::new("operation_in_progress"));
+    }
+    let name = validate_branch(branch, &ctx.branches)?;
+    run_git(&cwd, &["switch", "--end-of-options", &name], LOCAL_TIMEOUT)?;
+    require_context(&cwd)
+}
+
+fn sync_impl(path: &str, allow_pull: bool) -> GitResult<GitSyncResult> {
+    let cwd = resolve_workspace_dir(path)?;
+    require_context(&cwd)?;
+    if run_git(&cwd, &["remote"], LOCAL_TIMEOUT)?.trim().is_empty() {
+        return Err(GitError::new("no_remote"));
+    }
+    run_git(&cwd, &["fetch", "--prune"], NETWORK_TIMEOUT)?;
+
+    let state = require_context(&cwd)?;
+    let (outcome, detail) = if state.tracking_branch.is_none() {
+        ("no_upstream", None)
+    } else if state.behind == 0 {
+        ("up_to_date", None)
+    } else if state.dirty || state.operation_in_progress {
+        ("behind_dirty", None)
+    } else if !allow_pull {
+        ("behind_unsaved", None)
+    } else {
+        match run_git(&cwd, &["pull", "--ff-only", "--no-rebase"], NETWORK_TIMEOUT) {
+            Ok(_) => ("pulled", None),
+            Err(e) if e.code == "timeout" => return Err(e),
+            Err(e) => ("pull_failed", e.detail),
+        }
+    };
+    Ok(GitSyncResult { state: require_context(&cwd)?, outcome, detail })
+}
+
+fn commit_impl(path: &str, message: &str, files: &[String]) -> GitResult<GitContext> {
+    let cwd = resolve_workspace_dir(path)?;
+    let msg = message.trim();
+    if msg.is_empty() {
+        return Err(GitError::new("empty_message"));
+    }
+    let info = repo_info(&cwd)?.ok_or_else(|| GitError::new("not_a_repo"))?;
+    if operation_in_progress(&info.git_dir) {
+        return Err(GitError::new("operation_in_progress"));
+    }
+    let status = read_status(&cwd, &info)?;
+    let chosen = select_changes(files, &status.changes)?;
+    // Status paths are relative to the repository root, so stage and commit from there.
+    let cwd = PathBuf::from(&info.repo_root);
+
+    // Without a git identity the commit fails after staging; check up front instead.
+    if !run_git_raw(&cwd, &["var", "GIT_COMMITTER_IDENT"], LOCAL_TIMEOUT)?.success {
+        return Err(GitError::new("identity_unknown"));
+    }
+
+    let mut add_args: Vec<&str> = vec!["--literal-pathspecs", "add", "--"];
+    add_args.extend(chosen.iter().map(|c| c.path.as_str()));
+    run_git(&cwd, &add_args, LOCAL_TIMEOUT)?;
+
+    // A rename also removes the old path from the commit.
+    let mut specs: Vec<&str> = Vec::new();
+    for c in &chosen {
+        specs.push(c.path.as_str());
+        if let Some(old) = c.orig_path.as_deref() {
+            specs.push(old);
+        }
+    }
+
+    let mut diff_args: Vec<&str> = vec!["--literal-pathspecs", "diff", "--cached", "--quiet", "--"];
+    diff_args.extend(specs.iter().copied());
+    if run_git_raw(&cwd, &diff_args, LOCAL_TIMEOUT)?.success {
+        return Err(GitError::new("nothing_to_commit"));
+    }
+
+    // `--only` commits just these paths, even when other files are already staged.
+    let mut commit_args: Vec<&str> = vec!["--literal-pathspecs", "commit", "-m", msg, "--only", "--"];
+    commit_args.extend(specs.iter().copied());
+    run_git(&cwd, &commit_args, COMMIT_TIMEOUT)?;
+    require_context(&cwd)
+}
+
+fn push_impl(path: &str) -> GitResult<GitContext> {
+    let cwd = resolve_workspace_dir(path)?;
+    let ctx = require_context(&cwd)?;
+    if ctx.operation_in_progress {
+        return Err(GitError::new("operation_in_progress"));
+    }
+    let head = run_git(&cwd, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL_TIMEOUT)
+        .map_err(|_| GitError::new("detached_head"))?;
+    let branch = head.trim().to_string();
+    if branch.is_empty() {
+        return Err(GitError::new("detached_head"));
+    }
+    if ctx.tracking_branch.is_some() {
+        run_git(&cwd, &["push"], NETWORK_TIMEOUT)?;
+    } else {
+        // A new local branch has no upstream yet: publish it and set tracking.
+        let remote = pick_remote(&run_git(&cwd, &["remote"], LOCAL_TIMEOUT)?).ok_or_else(|| GitError::new("no_remote"))?;
+        run_git(&cwd, &["push", "--set-upstream", &remote, &branch], NETWORK_TIMEOUT)?;
+    }
+    require_context(&cwd)
+}
+
+/// Offline, read-only status of a workspace folder (`None`: not a git repository).
+#[tauri::command]
+pub async fn git_get_context(path: String) -> GitResult<Option<GitContext>> {
+    blocking(move || context_impl(&path)).await
+}
+
+#[tauri::command]
+pub async fn git_checkout_branch(path: String, branch: String) -> GitResult<GitContext> {
+    blocking(move || checkout_impl(&path, &branch)).await
+}
+
+/// `fetch --prune`, then `pull --ff-only` when that is safe. Only ever called
+/// from the Sync button. `allow_pull` is false while the editor has unsaved files.
+#[tauri::command]
+pub async fn git_sync(path: String, allow_pull: bool) -> GitResult<GitSyncResult> {
+    blocking(move || sync_impl(&path, allow_pull)).await
+}
+
+/// Commit exactly the files the user selected (nothing else), without pushing.
+#[tauri::command]
+pub async fn git_commit(path: String, message: String, files: Vec<String>) -> GitResult<GitContext> {
+    blocking(move || commit_impl(&path, &message, &files)).await
+}
+
+/// Push the current branch. Only ever called from the Push button.
+#[tauri::command]
+pub async fn git_push(path: String) -> GitResult<GitContext> {
+    blocking(move || push_impl(&path)).await
+}
+
+// ============== Tests ==============
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn n(parts: &[&str]) -> String {
+        parts.join("\0") + "\0"
+    }
+
+    #[test]
+    fn parses_branch_headers_and_ahead_behind() {
+        let raw = n(&[
+            "# branch.oid 1234567890abcdef",
+            "# branch.head feature/x",
+            "# branch.upstream origin/feature/x",
+            "# branch.ab +2 -3",
+        ]);
+        let p = parse_status_v2(&raw, "C:/repo");
+        assert_eq!(p.head.as_deref(), Some("feature/x"));
+        assert_eq!(p.upstream.as_deref(), Some("origin/feature/x"));
+        assert_eq!((p.ahead, p.behind), (2, 3));
+        assert!(p.changes.is_empty());
+    }
+
+    #[test]
+    fn upstream_that_was_deleted_has_no_ahead_behind() {
+        let raw = n(&["# branch.head main", "# branch.upstream origin/main"]);
+        let p = parse_status_v2(&raw, "/r");
+        assert_eq!(p.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((p.ahead, p.behind), (0, 0));
+    }
+
+    #[test]
+    fn parses_changed_renamed_untracked_and_unmerged_entries() {
+        let raw = n(&[
+            "# branch.head main",
+            "1 .M N... 100644 100644 100644 aaa bbb docs/a b.md",
+            "1 D. N... 100644 000000 000000 aaa 000 gone.md",
+            "2 R. N... 100644 100644 100644 aaa bbb R100 new name.md",
+            "old name.md",
+            "u UU N... 100644 100644 100644 100644 a b c conflict.md",
+            "? docs/new/",
+            "! ignored.log",
+        ]);
+        let p = parse_status_v2(&raw, "/r/");
+        let paths: Vec<(&str, &str)> = p.changes.iter().map(|c| (c.path.as_str(), c.code.as_str())).collect();
+        assert_eq!(
+            paths,
+            vec![("docs/a b.md", "M"), ("gone.md", "D"), ("new name.md", "R"), ("conflict.md", "U"), ("docs/new/", "?")]
+        );
+        assert_eq!(p.changes[2].orig_path.as_deref(), Some("old name.md"));
+        assert_eq!(p.changes[0].abs_path, "/r/docs/a b.md");
+    }
+
+    #[test]
+    fn path_with_spaces_and_unicode_survives() {
+        let raw = n(&["1 .M N... 100644 100644 100644 a b zażółć gęślą.md"]);
+        assert_eq!(parse_status_v2(&raw, "/r").changes[0].path, "zażółć gęślą.md");
+    }
+
+    #[test]
+    fn rejects_branch_names_that_are_options_files_or_unknown() {
+        let known = vec!["main".to_string(), "dev".to_string()];
+        assert_eq!(validate_branch(" dev ", &known).unwrap(), "dev");
+        for bad in ["", "  ", "--force", "-f", "README.md", "heads/dev", "main\0", "origin/main", "dev --"] {
+            assert_eq!(validate_branch(bad, &known).unwrap_err().code, "invalid_branch", "{bad:?}");
+        }
+        // Even a known branch that looks like an option is refused.
+        let tricky = vec!["-x".to_string()];
+        assert!(validate_branch("-x", &tricky).is_err());
+    }
+
+    fn change(path: &str, code: &str, orig: Option<&str>) -> GitChange {
+        GitChange { path: path.into(), orig_path: orig.map(Into::into), code: code.into(), abs_path: format!("/r/{path}") }
+    }
+
+    #[test]
+    fn selection_must_be_real_changed_files() {
+        let all = vec![change("a.md", "M", None), change("b.md", "?", None), change("c.md", "U", None)];
+        let ok = select_changes(&["a.md".to_string(), "a.md".to_string()], &all).unwrap();
+        assert_eq!(ok.len(), 1);
+        assert_eq!(select_changes(&[], &all).unwrap_err().code, "nothing_selected");
+        for bad in ["../outside.md", "/etc/passwd", ":(top)a.md", "*.md", "not-changed.md", "a.md/"] {
+            assert_eq!(select_changes(&[bad.to_string()], &all).unwrap_err().code, "unknown_file", "{bad}");
+        }
+        assert_eq!(select_changes(&["c.md".to_string()], &all).unwrap_err().code, "unmerged_file");
+    }
+
+    #[test]
+    fn picks_origin_then_first_remote() {
+        assert_eq!(pick_remote("upstream\norigin\n").as_deref(), Some("origin"));
+        assert_eq!(pick_remote("fork\nbackup\n").as_deref(), Some("fork"));
+        assert_eq!(pick_remote("\n"), None);
+    }
+
+    #[test]
+    fn only_registered_workspace_roots_are_allowed() {
+        let roots = vec![PathBuf::from("/work/notes")];
+        assert!(is_within_roots(Path::new("/work/notes"), &roots));
+        assert!(is_within_roots(Path::new("/work/notes/docs"), &roots));
+        assert!(!is_within_roots(Path::new("/work/notes-other"), &roots));
+        assert!(!is_within_roots(Path::new("/work"), &roots));
+        assert!(!is_within_roots(Path::new("/etc"), &[]));
+    }
+
+    #[test]
+    fn unregistered_folder_is_refused_before_git_runs() {
+        let dir = std::env::temp_dir();
+        let err = resolve_workspace_dir(dir.to_str().unwrap()).unwrap_err();
+        assert_eq!(err.code, "path_outside_workspace");
+        assert_eq!(resolve_workspace_dir("Z:/definitely/not/here").unwrap_err().code, "invalid_path");
+    }
+
+    #[test]
+    fn error_serializes_as_code_and_optional_detail() {
+        assert_eq!(serde_json::to_string(&GitError::new("timeout")).unwrap(), r#"{"code":"timeout"}"#);
+        assert_eq!(
+            serde_json::to_string(&GitError::with("git_failed", "boom")).unwrap(),
+            r#"{"code":"git_failed","detail":"boom"}"#
+        );
+    }
+
+    #[test]
+    fn summarize_prefers_worktree_state() {
+        assert_eq!(summarize_code(".M"), "M");
+        assert_eq!(summarize_code("A."), "A");
+        assert_eq!(summarize_code("AM"), "M");
+        assert_eq!(summarize_code("UU"), "U");
+        assert_eq!(summarize_code("DD"), "U");
+    }
+}
+
+/// End-to-end tests against the real `git` binary. They create throwaway
+/// repositories (plus a local bare "remote") under `MERMARK_GIT_TEST_DIR` and
+/// are skipped when it is not set, so a plain `cargo test` never touches disk
+/// outside the build directory.
+#[cfg(test)]
+mod real_git_tests {
+    use super::*;
+    use std::fs;
+    use std::process::Command;
+
+    fn base() -> Option<PathBuf> {
+        std::env::var_os("MERMARK_GIT_TEST_DIR").map(PathBuf::from)
+    }
+
+    fn sh(cwd: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-c", "protocol.file.allow=always"])
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    }
+
+    struct Fixture {
+        work: PathBuf,
+        remote: PathBuf,
+        work_str: String,
+    }
+
+    /// `work` has one commit on `main`, tracking `remote` (a bare repo).
+    fn fixture(name: &str) -> Option<Fixture> {
+        let root = base()?.join(name);
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let remote = root.join("remote.git");
+        let work = root.join("work");
+        fs::create_dir_all(&work).unwrap();
+        sh(&root, &["init", "--bare", "-b", "main", "remote.git"]);
+        sh(&work, &["init", "-b", "main"]);
+        sh(&work, &["config", "user.name", "Test"]);
+        sh(&work, &["config", "user.email", "test@example.invalid"]);
+        sh(&work, &["config", "core.autocrlf", "false"]);
+        fs::write(work.join("a.md"), "a\n").unwrap();
+        fs::write(work.join("b.md"), "b\n").unwrap();
+        sh(&work, &["add", "."]);
+        sh(&work, &["commit", "-m", "init"]);
+        sh(&work, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        sh(&work, &["push", "-u", "origin", "main"]);
+        let canon = fs::canonicalize(&work).unwrap();
+        register_workspace_root(&canon);
+        let work_str = work.to_string_lossy().to_string();
+        Some(Fixture { work, remote, work_str })
+    }
+
+    fn last_subject(dir: &Path) -> String {
+        sh(dir, &["log", "-1", "--format=%s"]).trim().to_string()
+    }
+
+    fn committed_files(dir: &Path) -> Vec<String> {
+        sh(dir, &["show", "--no-renames", "--name-only", "--format=", "HEAD"]).lines().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn context_lists_modified_untracked_and_deleted_files_offline() {
+        let Some(f) = fixture("ctx") else { return };
+        fs::write(f.work.join("a.md"), "changed\n").unwrap();
+        fs::write(f.work.join("new file.md"), "x\n").unwrap();
+        fs::remove_file(f.work.join("b.md")).unwrap();
+        let ctx = context_impl(&f.work_str).unwrap().unwrap();
+        assert_eq!(ctx.current_branch.as_str(), "main");
+        assert_eq!(ctx.tracking_branch.as_deref(), Some("origin/main"));
+        assert!(ctx.dirty);
+        let codes: Vec<(String, String)> = ctx.changes.iter().map(|c| (c.path.clone(), c.code.to_string())).collect();
+        assert!(codes.contains(&("a.md".into(), "M".into())), "{codes:?}");
+        assert!(codes.contains(&("b.md".into(), "D".into())), "{codes:?}");
+        assert!(codes.contains(&("new file.md".into(), "?".into())), "{codes:?}");
+    }
+
+    #[test]
+    fn non_repo_folder_is_reported_as_none() {
+        let Some(base) = base() else { return };
+        let dir = base.join("plain");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        register_workspace_root(&fs::canonicalize(&dir).unwrap());
+        assert!(context_impl(&dir.to_string_lossy()).unwrap().is_none());
+    }
+
+    #[test]
+    fn commit_only_takes_the_selected_files_even_if_others_are_staged() {
+        let Some(f) = fixture("commit-only") else { return };
+        fs::write(f.work.join("a.md"), "changed a\n").unwrap();
+        fs::write(f.work.join("b.md"), "changed b\n").unwrap();
+        fs::write(f.work.join("untracked.md"), "u\n").unwrap();
+        // b.md is staged by the user (e.g. from another tool) but not selected.
+        sh(&f.work, &["add", "b.md"]);
+        let ctx = commit_impl(&f.work_str, "docs: update a", &["a.md".to_string()]).unwrap();
+        assert_eq!(last_subject(&f.work), "docs: update a");
+        assert_eq!(committed_files(&f.work), vec!["a.md".to_string()]);
+        // b.md stays staged-and-uncommitted, untracked.md stays untracked.
+        let left: Vec<&str> = ctx.changes.iter().map(|c| c.path.as_str()).collect();
+        assert!(left.contains(&"b.md") && left.contains(&"untracked.md") && !left.contains(&"a.md"), "{left:?}");
+        // nothing was pushed
+        assert_eq!(ctx.ahead, 1);
+        assert_eq!(sh(&f.remote, &["log", "-1", "--format=%s"]).trim(), "init");
+    }
+
+    #[test]
+    fn commit_can_take_an_untracked_file_a_deleted_file_and_a_staged_rename() {
+        let Some(f) = fixture("commit-kinds") else { return };
+        fs::write(f.work.join("new.md"), "n\n").unwrap();
+        fs::remove_file(f.work.join("a.md")).unwrap();
+        sh(&f.work, &["mv", "b.md", "renamed.md"]);
+        let ctx = context_impl(&f.work_str).unwrap().unwrap();
+        let renamed = ctx.changes.iter().find(|c| c.path == "renamed.md").unwrap();
+        assert_eq!(renamed.orig_path.as_deref(), Some("b.md"));
+        let files = vec!["new.md".to_string(), "a.md".to_string(), "renamed.md".to_string()];
+        let after = commit_impl(&f.work_str, "chore: mixed", &files).unwrap();
+        assert!(after.changes.is_empty(), "{:?}", after.changes.iter().map(|c| &c.path).collect::<Vec<_>>());
+        let mut got = committed_files(&f.work);
+        got.sort();
+        assert_eq!(got, vec!["a.md", "b.md", "new.md", "renamed.md"]);
+    }
+
+    #[test]
+    fn commit_refuses_files_that_are_not_changed_and_empty_messages() {
+        let Some(f) = fixture("commit-refuse") else { return };
+        fs::write(f.work.join("a.md"), "changed\n").unwrap();
+        assert_eq!(commit_impl(&f.work_str, "  ", &["a.md".to_string()]).unwrap_err().code, "empty_message");
+        assert_eq!(commit_impl(&f.work_str, "m", &[]).unwrap_err().code, "nothing_selected");
+        assert_eq!(commit_impl(&f.work_str, "m", &["b.md".to_string()]).unwrap_err().code, "unknown_file");
+        assert_eq!(commit_impl(&f.work_str, "m", &["../x".to_string()]).unwrap_err().code, "unknown_file");
+        assert_eq!(last_subject(&f.work), "init");
+    }
+
+    #[test]
+    fn glob_characters_in_file_names_are_literal() {
+        let Some(f) = fixture("literal") else { return };
+        fs::write(f.work.join("[x].md"), "1\n").unwrap();
+        fs::write(f.work.join("x.md"), "2\n").unwrap();
+        commit_impl(&f.work_str, "only the bracket file", &["[x].md".to_string()]).unwrap();
+        assert_eq!(committed_files(&f.work), vec!["[x].md".to_string()]);
+        let left = context_impl(&f.work_str).unwrap().unwrap();
+        assert_eq!(left.changes.len(), 1);
+        assert_eq!(left.changes[0].path, "x.md");
+    }
+
+    #[test]
+    fn workspace_in_a_subfolder_only_sees_and_commits_its_own_files() {
+        let Some(f) = fixture("subfolder") else { return };
+        fs::create_dir_all(f.work.join("docs")).unwrap();
+        fs::write(f.work.join("docs").join("d.md"), "d\n").unwrap();
+        fs::write(f.work.join("outside.md"), "o\n").unwrap();
+        let docs = f.work.join("docs");
+        register_workspace_root(&fs::canonicalize(&docs).unwrap());
+        let docs_str = docs.to_string_lossy().to_string();
+        let ctx = context_impl(&docs_str).unwrap().unwrap();
+        let seen: Vec<&str> = ctx.changes.iter().map(|c| c.path.as_str()).collect();
+        // an untracked folder is reported as one entry
+        assert_eq!(seen, vec!["docs/"]);
+        // a file outside the workspace folder cannot be smuggled into the commit
+        assert_eq!(commit_impl(&docs_str, "m", &["outside.md".to_string()]).unwrap_err().code, "unknown_file");
+        commit_impl(&docs_str, "docs", &["docs/".to_string()]).unwrap();
+        assert_eq!(committed_files(&f.work), vec!["docs/d.md".to_string()]);
+    }
+
+    #[test]
+    fn push_with_upstream_publishes_and_without_upstream_sets_it() {
+        let Some(f) = fixture("push") else { return };
+        fs::write(f.work.join("a.md"), "changed\n").unwrap();
+        commit_impl(&f.work_str, "second", &["a.md".to_string()]).unwrap();
+        let ctx = push_impl(&f.work_str).unwrap();
+        assert_eq!(ctx.ahead, 0);
+        assert_eq!(sh(&f.remote, &["log", "-1", "--format=%s", "main"]).trim(), "second");
+
+        sh(&f.work, &["switch", "-c", "feature/new"]);
+        let ctx = context_impl(&f.work_str).unwrap().unwrap();
+        assert!(ctx.tracking_branch.is_none());
+        let ctx = push_impl(&f.work_str).unwrap();
+        assert_eq!(ctx.tracking_branch.as_deref(), Some("origin/feature/new"));
+    }
+
+    #[test]
+    fn push_on_detached_head_is_refused() {
+        let Some(f) = fixture("detached") else { return };
+        sh(&f.work, &["checkout", "--detach"]);
+        assert_eq!(push_impl(&f.work_str).unwrap_err().code, "detached_head");
+    }
+
+    #[test]
+    fn checkout_switches_known_branches_and_refuses_everything_else() {
+        let Some(f) = fixture("checkout") else { return };
+        sh(&f.work, &["branch", "other"]);
+        let ctx = checkout_impl(&f.work_str, "other").unwrap();
+        assert_eq!(ctx.current_branch.as_str(), "other");
+        for bad in ["--orphan", "-f", "nope", "a.md", "", "other; rm -rf /"] {
+            assert_eq!(checkout_impl(&f.work_str, bad).unwrap_err().code, "invalid_branch", "{bad}");
+        }
+        assert_eq!(context_impl(&f.work_str).unwrap().unwrap().current_branch.as_str(), "other");
+    }
+
+    #[test]
+    fn sync_fetches_and_fast_forwards_only_a_clean_tree() {
+        let Some(f) = fixture("sync") else { return };
+        // a second clone pushes a new commit
+        let other = f.work.parent().unwrap().join("other");
+        sh(f.work.parent().unwrap(), &["clone", f.remote.to_str().unwrap(), "other"]);
+        fs::write(other.join("a.md"), "from other\n").unwrap();
+        sh(&other, &["commit", "-am", "remote change"]);
+        sh(&other, &["push"]);
+
+        // dirty tree: fetch happens, no pull
+        fs::write(f.work.join("b.md"), "dirty\n").unwrap();
+        let r = sync_impl(&f.work_str, true).unwrap();
+        assert_eq!(r.outcome, "behind_dirty");
+        assert_eq!(r.state.behind, 1);
+        assert_eq!(last_subject(&f.work), "init");
+
+        // clean but unsaved editor files: no pull
+        sh(&f.work, &["checkout", "--", "b.md"]);
+        let r = sync_impl(&f.work_str, false).unwrap();
+        assert_eq!(r.outcome, "behind_unsaved");
+        assert_eq!(last_subject(&f.work), "init");
+
+        // clean: fast-forward
+        let r = sync_impl(&f.work_str, true).unwrap();
+        assert_eq!(r.outcome, "pulled");
+        assert_eq!(last_subject(&f.work), "remote change");
+        assert_eq!(sync_impl(&f.work_str, true).unwrap().outcome, "up_to_date");
+    }
+
+    #[test]
+    fn sync_does_not_merge_diverged_history() {
+        let Some(f) = fixture("diverged") else { return };
+        let other = f.work.parent().unwrap().join("other");
+        sh(f.work.parent().unwrap(), &["clone", f.remote.to_str().unwrap(), "other"]);
+        fs::write(other.join("a.md"), "remote\n").unwrap();
+        sh(&other, &["commit", "-am", "remote change"]);
+        sh(&other, &["push"]);
+        fs::write(f.work.join("b.md"), "local\n").unwrap();
+        sh(&f.work, &["commit", "-am", "local change"]);
+        let r = sync_impl(&f.work_str, true).unwrap();
+        assert_eq!(r.outcome, "pull_failed");
+        assert_eq!(last_subject(&f.work), "local change");
+        assert!(context_impl(&f.work_str).unwrap().unwrap().changes.is_empty());
+    }
+
+    #[test]
+    fn sync_without_a_remote_or_upstream_says_so() {
+        let Some(base) = base() else { return };
+        let dir = base.join("norem");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        sh(&dir, &["init", "-b", "main"]);
+        fs::write(dir.join("a.md"), "a\n").unwrap();
+        sh(&dir, &["add", "."]);
+        sh(&dir, &["commit", "-m", "init"]);
+        register_workspace_root(&fs::canonicalize(&dir).unwrap());
+        assert_eq!(sync_impl(&dir.to_string_lossy(), true).unwrap_err().code, "no_remote");
+
+        let Some(f) = fixture("noup") else { return };
+        sh(&f.work, &["switch", "-c", "local-only"]);
+        assert_eq!(sync_impl(&f.work_str, true).unwrap().outcome, "no_upstream");
+    }
+
+    #[test]
+    fn commit_without_a_git_identity_is_reported_before_anything_is_staged() {
+        let Some(f) = fixture("noident") else { return };
+        fs::write(f.work.join("a.md"), "x\n").unwrap();
+        sh(&f.work, &["config", "--unset", "user.name"]);
+        sh(&f.work, &["config", "--unset", "user.email"]);
+        // isolate from the machine's own global identity (other tests use repo-local config)
+        std::env::set_var("GIT_CONFIG_GLOBAL", f.work.parent().unwrap().join("empty.gitconfig"));
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        let r = commit_impl(&f.work_str, "m", &["a.md".to_string()]);
+        std::env::remove_var("GIT_CONFIG_GLOBAL");
+        std::env::remove_var("GIT_CONFIG_NOSYSTEM");
+        assert_eq!(r.unwrap_err().code, "identity_unknown");
+        assert!(sh(&f.work, &["diff", "--cached", "--name-only"]).trim().is_empty());
+    }
+
+    #[test]
+    fn rebase_or_merge_in_progress_blocks_commit_and_checkout() {
+        let Some(f) = fixture("inprogress") else { return };
+        let git_dir = f.work.join(".git");
+        fs::write(git_dir.join("MERGE_HEAD"), "0000000000000000000000000000000000000000\n").unwrap();
+        fs::write(f.work.join("a.md"), "x\n").unwrap();
+        assert_eq!(commit_impl(&f.work_str, "m", &["a.md".to_string()]).unwrap_err().code, "operation_in_progress");
+        assert_eq!(checkout_impl(&f.work_str, "main").unwrap_err().code, "operation_in_progress");
+        assert!(context_impl(&f.work_str).unwrap().unwrap().operation_in_progress);
+    }
+
+    #[test]
+    fn status_never_takes_the_index_lock() {
+        let Some(f) = fixture("nolock") else { return };
+        // a stale-looking index.lock must not make the read-only status fail or be created
+        fs::write(f.work.join("a.md"), "x\n").unwrap();
+        let lock = f.work.join(".git").join("index.lock");
+        fs::write(&lock, "").unwrap();
+        assert!(context_impl(&f.work_str).is_ok());
+        assert!(lock.exists());
+    }
+
+    #[test]
+    fn a_hanging_git_command_is_killed_at_the_deadline() {
+        let Some(f) = fixture("timeout") else { return };
+        // `git -c alias.slow=!sleep 30 slow` would be an alias; use a hook-free way: a pager-less
+        // `git credential-cache`-style hang is not portable, so use an alias with the shell.
+        let cwd = fs::canonicalize(&f.work).unwrap();
+        let started = std::time::Instant::now();
+        let r = run_git_raw(&cwd, &["-c", "alias.slow=!sleep 30", "slow"], Duration::from_millis(700));
+        let elapsed = started.elapsed();
+        match r {
+            Err(e) => assert_eq!(e.code, "timeout"),
+            Ok(o) => panic!("expected timeout, got success={}", o.success),
+        }
+        assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    }
+}

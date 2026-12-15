@@ -54,6 +54,14 @@ const dirtyPaths = ref<Set<string>>(new Set());
 const revealSignal = ref<{ id: string; seq: number } | null>(null);
 let revealSeq = 0;
 
+/** Bumped after every successful on-disk file save; the Git bar watches this
+ *  to refresh its local (offline) status right away. */
+const fileSavedSignal = ref<{ path: string; seq: number } | null>(null);
+let fileSavedSeq = 0;
+
+/** Files written from MerMark since the app started (normalized with `/`). The Git commit dialog pre-selects only these. */
+const sessionSavedPaths = ref<Set<string>>(new Set());
+
 function moveToFront(list: string[], item: string, limit: number): string[] {
   const filtered = list.filter((p) => p !== item);
   filtered.unshift(item);
@@ -595,9 +603,20 @@ export function useWorkspace() {
     if (dropTargetPaneId.value !== paneId) dropTargetPaneId.value = paneId;
   }
 
+  /** Notify listeners (the Git bar) that `path` was just written to disk. */
+  function notifyFileSaved(path: string) {
+    const next = new Set(sessionSavedPaths.value);
+    next.add(path.replace(/\\/g, '/'));
+    sessionSavedPaths.value = next;
+    fileSavedSignal.value = { path, seq: ++fileSavedSeq };
+  }
+
   return {
     // State
     openWorkspaces,
+    fileSavedSignal,
+    sessionSavedPaths,
+    notifyFileSaved,
     activeWorkspaceId,
     activeWorkspace,
     recentWorkspaces,

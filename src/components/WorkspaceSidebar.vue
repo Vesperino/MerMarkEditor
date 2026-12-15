@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onBeforeUnmount, provide, watch } from 'vue';
+import { ref, computed, reactive, nextTick, onMounted, onBeforeUnmount, provide, watch } from 'vue';
 import { useI18n } from '../i18n';
 import { treeFocusKey, useWorkspace, type WorkspaceNode } from '../composables/useWorkspace';
-import { SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX } from '../composables/useSettings';
+import { SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MAX, useSettings } from '../composables/useSettings';
 import WorkspaceSection from './WorkspaceSection.vue';
 import WorkspaceContextMenu, { type WorkspaceContextAction } from './WorkspaceContextMenu.vue';
 import WorkspaceSortMenu from './WorkspaceSortMenu.vue';
 import WorkspaceInputDialog from './WorkspaceInputDialog.vue';
 import WorkspaceConfirmDialog from './WorkspaceConfirmDialog.vue';
+import GitCommitDialog from './GitCommitDialog.vue';
 import type { WorkspaceSortMode } from '../utils/workspace-sort';
 import { basenameOf } from '../utils/path-utils';
 import { isMacPlatform } from '../utils/platform';
+import { gitClient, toGitError, type GitContext } from '../services/gitClient';
+import { defaultSelection } from '../utils/git-changes';
 import {
   autoScrollStep,
   exceedsThreshold,
@@ -38,6 +41,7 @@ import {
 
 const { t } = useI18n();
 const ws = useWorkspace();
+const settingsStore = useSettings();
 
 defineProps<{
   /** True while an OS drag carrying a directory hovers the window (#124). */
@@ -52,6 +56,20 @@ const emit = defineEmits<{
 }>();
 
 const showHeaderMenu = ref(false);
+
+// ===== Built-in Git bar (opt-in, manual) =====
+// Nothing here runs by itself: the bar is off by default, status checks are
+// local (no network), and fetch/pull/commit/push only happen on a click.
+const gitState = ref<GitContext | null>(null);
+// Roots with a git operation currently in flight. Scoped per-root so a slow
+// call for a repo the user has since navigated away from can never block, or
+// be overwritten by, the repo shown now. Must be `reactive` (a plain Set is
+// invisible to Vue's reactivity).
+const gitBusyRoots = reactive(new Set<string>());
+const gitMessage = ref('');
+const gitBranchChoice = ref('');
+// Files ticked when the commit dialog opens (see utils/git-changes).
+const gitCommitSelection = ref<Set<string>>(new Set());
 
 // ===== Sort menu state =====
 // Reused for the global default (scope='global') and per-folder overrides
@@ -122,7 +140,9 @@ type PendingAction =
   | { kind: 'new-folder'; parent: string }
   | { kind: 'rename'; from: string; originalName: string }
   | { kind: 'delete'; path: string; name: string }
-  | { kind: 'delete-many'; paths: string[]; name: string };
+  | { kind: 'delete-many'; paths: string[]; name: string }
+  | { kind: 'git-commit' }
+  | { kind: 'git-push' };
 
 const pendingAction = ref<PendingAction | null>(null);
 
@@ -197,6 +217,202 @@ async function onContextAction(action: WorkspaceContextAction) {
 function dismissDialog() {
   pendingAction.value = null;
 }
+
+const gitWorkspaceRoot = computed<string | null>(() => {
+  const hl = ws.highlightedPath.value;
+  if (hl) {
+    const owning = ws.findOwningWorkspace(hl);
+    if (owning) return owning.rootPath;
+  }
+  if (ws.activeWorkspace.value) return ws.activeWorkspace.value.rootPath;
+  return ws.openWorkspaces.value[0]?.rootPath ?? null;
+});
+
+const gitEnabled = computed(() => settingsStore.settings.value.gitBarEnabled === true);
+
+/** The repo the bar talks to. Null while the bar is off, and until the
+ *  workspace tree is loaded: loading it is what allows git to run in that
+ *  folder on the Rust side. */
+const gitActiveRoot = computed<string | null>(() => {
+  if (!gitEnabled.value) return null;
+  const root = gitWorkspaceRoot.value;
+  if (!root) return null;
+  const entry = ws.openWorkspaces.value.find((w) => w.rootPath === root);
+  return entry && ws.treesById.value[entry.id] ? root : null;
+});
+
+/** Busy state of the repo currently shown in the Git bar. */
+const gitBusy = computed(() => {
+  const root = gitActiveRoot.value;
+  return !!root && gitBusyRoots.has(root);
+});
+
+const gitNeedsCommit = computed(() => !!gitState.value?.dirty);
+const gitSyncDisabled = computed(() => gitBusy.value || !gitState.value);
+const gitCommitDisabled = computed(
+  () => gitBusy.value || !gitState.value || !gitState.value.dirty || gitState.value.operationInProgress,
+);
+const gitPushDisabled = computed(() => {
+  const st = gitState.value;
+  if (gitBusy.value || !st || st.operationInProgress) return true;
+  // With an upstream there must be something to push; a new branch has none yet.
+  return !!st.trackingBranch && st.ahead === 0;
+});
+const gitDirtyLabel = computed(() => (gitState.value?.dirty ? t.value.gitStateDirty : t.value.gitStateClean));
+
+function describeGitError(e: unknown): string {
+  const err = toGitError(e);
+  const text = t.value.gitErrorMessage(err.code);
+  const firstLine = err.detail?.split('\n').find((l) => l.trim())?.trim();
+  return firstLine ? `${text} (${firstLine})` : text;
+}
+
+// Every async Git op captures the root it was issued for; a response for a
+// workspace the user has since left is dropped instead of overwriting the bar.
+function isStaleGitRoot(root: string): boolean {
+  return gitActiveRoot.value !== root;
+}
+
+/** Offline status of the repo. Never touches the network. */
+async function loadGitContext(root: string) {
+  if (gitBusyRoots.has(root)) return;
+  gitBusyRoots.add(root);
+  try {
+    const ctx = await gitClient.getContext(root);
+    if (isStaleGitRoot(root)) return;
+    gitState.value = ctx;
+    gitBranchChoice.value = ctx?.currentBranch ?? '';
+    gitMessage.value = '';
+  } catch (e) {
+    if (isStaleGitRoot(root)) return;
+    gitState.value = null;
+    gitBranchChoice.value = '';
+    gitMessage.value = describeGitError(e);
+  } finally {
+    gitBusyRoots.delete(root);
+  }
+}
+
+/** Runs one explicit git action for the current repo and shows its outcome. */
+async function runGitAction<T>(
+  action: (root: string) => Promise<T>,
+  onDone: (result: T) => string,
+  keepStateOnError = false,
+) {
+  const root = gitActiveRoot.value;
+  if (!root || gitBusyRoots.has(root)) return;
+  gitBusyRoots.add(root);
+  try {
+    const result = await action(root);
+    if (isStaleGitRoot(root)) return;
+    gitMessage.value = onDone(result);
+  } catch (e) {
+    if (isStaleGitRoot(root)) return;
+    gitMessage.value = describeGitError(e);
+    gitBranchChoice.value = gitState.value?.currentBranch ?? '';
+    if (!keepStateOnError) {
+      // Re-read the truth: a failed commit may still have changed the index.
+      try {
+        const ctx = await gitClient.getContext(root);
+        if (!isStaleGitRoot(root)) gitState.value = ctx;
+      } catch { /* the error above is already shown */ }
+    }
+  } finally {
+    gitBusyRoots.delete(root);
+  }
+}
+
+function applyGitState(next: GitContext) {
+  gitState.value = next;
+  gitBranchChoice.value = next.currentBranch;
+}
+
+/** Sync = fetch + fast-forward when safe. Only ever runs from the Sync button. */
+function runGitSync() {
+  return runGitAction(
+    (root) => gitClient.sync(root, ws.dirtyPaths.value.size === 0),
+    (result) => {
+      applyGitState(result.state);
+      const base = t.value.gitSyncMessage(result.outcome);
+      const line = result.detail?.split('\n').find((l) => l.trim())?.trim();
+      return result.outcome === 'pull_failed' && line ? `${base} (${line})` : base;
+    },
+  );
+}
+
+function onBranchChange(branch: string) {
+  const root = gitActiveRoot.value;
+  if (!root || !branch || gitBusyRoots.has(root)) return;
+  return runGitAction(
+    (r) => gitClient.checkoutBranch(r, branch),
+    (next) => {
+      applyGitState(next);
+      return t.value.gitSwitched(next.currentBranch);
+    },
+  );
+}
+
+/** Opens the file picker. Re-reads the (offline) status first so the list is current. */
+async function openGitCommitDialog() {
+  const root = gitActiveRoot.value;
+  if (!root || gitBusyRoots.has(root)) return;
+  await loadGitContext(root);
+  const st = gitState.value;
+  if (isStaleGitRoot(root) || !st) return;
+  gitCommitSelection.value = defaultSelection(st.changes, ws.sessionSavedPaths.value);
+  pendingAction.value = { kind: 'git-commit' };
+}
+
+async function onConfirmGitCommit(payload: { message: string; files: string[] }) {
+  pendingAction.value = null;
+  await runGitAction(
+    (root) => gitClient.commit(root, payload.message, payload.files),
+    (next) => {
+      applyGitState(next);
+      return t.value.gitCommitted;
+    },
+  );
+}
+
+function gitPushConfirmText(): string {
+  const st = gitState.value;
+  if (!st) return '';
+  const branch = st.currentBranch;
+  const base = st.trackingBranch
+    ? t.value.gitPushConfirmMessage(branch, st.ahead)
+    : t.value.gitPushNewBranchMessage(branch);
+  return /^(main|master)$/.test(branch) ? `${t.value.gitPushProtectedWarning(branch)} ${base}` : base;
+}
+
+async function onConfirmGitPush() {
+  pendingAction.value = null;
+  await runGitAction(
+    (root) => gitClient.push(root),
+    (next) => {
+      applyGitState(next);
+      return t.value.gitPushed;
+    },
+  );
+}
+
+// A save can fire mid-keystroke (autosave) or across several tabs; debounce so
+// a burst triggers one cheap, local-only status check (no network).
+let gitSaveDebounce: number | null = null;
+const GIT_SAVE_DEBOUNCE_MS = 400;
+
+watch(
+  () => ws.fileSavedSignal.value,
+  (signal) => {
+    if (!signal) return;
+    const root = gitActiveRoot.value;
+    if (!root) return;
+    if (gitSaveDebounce !== null) window.clearTimeout(gitSaveDebounce);
+    gitSaveDebounce = window.setTimeout(() => {
+      gitSaveDebounce = null;
+      if (gitActiveRoot.value === root) void loadGitContext(root);
+    }, GIT_SAVE_DEBOUNCE_MS);
+  },
+);
 
 // Closing a dialog removes its focused input; hand focus back to what opened it.
 let dialogOpener: HTMLElement | null = null;
@@ -686,6 +902,19 @@ watch(
   },
 );
 
+// Switching workspace, enabling the bar or finishing a tree load only reads the
+// local status. It never fetches or pulls.
+watch(
+  gitActiveRoot,
+  (root) => {
+    gitState.value = null;
+    gitBranchChoice.value = '';
+    gitMessage.value = '';
+    if (root) void loadGitContext(root);
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown);
   document.addEventListener('mousedown', onDocMouseDown);
@@ -695,6 +924,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown);
   document.removeEventListener('mousedown', onDocMouseDown);
   document.removeEventListener('click', onDocClickCapture, true);
+  if (gitSaveDebounce !== null) window.clearTimeout(gitSaveDebounce);
   endDrag();
 });
 </script>
@@ -812,6 +1042,53 @@ onBeforeUnmount(() => {
       </div>
       </div>
     </header>
+
+    <div v-if="gitEnabled && gitState" class="ws-git-bar" role="group" :aria-label="t.gitBarLabel" data-testid="git-bar">
+      <select
+        class="ws-git-branch"
+        :value="gitBranchChoice"
+        :disabled="gitBusy || gitState.operationInProgress"
+        :aria-label="t.gitBranchLabel"
+        @change="onBranchChange(($event.target as HTMLSelectElement).value)"
+      >
+        <option v-if="!gitState.branches.length" :value="gitState.currentBranch">{{ gitState.currentBranch }}</option>
+        <option v-for="branch in gitState.branches" :key="branch" :value="branch">
+          {{ branch }}
+        </option>
+      </select>
+
+      <button class="ws-git-btn" data-testid="git-sync" :title="t.gitSyncTitle" :disabled="gitSyncDisabled" @click="runGitSync()">
+        {{ t.gitSync }}
+      </button>
+      <button
+        class="ws-git-btn"
+        :class="{ 'ws-git-btn-warning': gitNeedsCommit }"
+        data-testid="git-commit"
+        :title="t.gitCommitTitle"
+        :disabled="gitCommitDisabled"
+        @click="openGitCommitDialog()"
+      >
+        {{ t.gitCommit }}
+      </button>
+      <button
+        class="ws-git-btn ws-git-btn-primary"
+        data-testid="git-push"
+        :title="t.gitPushTitle"
+        :disabled="gitPushDisabled"
+        @click="pendingAction = { kind: 'git-push' }"
+      >
+        {{ t.gitPush }}
+      </button>
+
+      <span class="ws-git-state">
+        <span class="ws-git-dot" :class="{ dirty: gitNeedsCommit }" aria-hidden="true"></span>
+        {{ gitDirtyLabel }}
+        <span v-if="gitState.behind > 0" :title="t.gitBehindTitle(gitState.behind)">· ↓{{ gitState.behind }}</span>
+        <span v-if="gitState.ahead > 0" :title="t.gitAheadTitle(gitState.ahead)">· ↑{{ gitState.ahead }}</span>
+      </span>
+    </div>
+
+    <div v-if="gitEnabled && gitMessage" class="ws-git-message" data-testid="git-message" :title="gitMessage">{{ gitMessage }}</div>
 
     <div class="ws-body" ref="sidebarEl" @mousedown="onBodyMouseDown">
       <div v-if="!hasOpen" class="ws-empty">
@@ -935,6 +1212,26 @@ onBeforeUnmount(() => {
       @cancel="dismissDialog"
     />
 
+    <GitCommitDialog
+      v-if="pendingAction?.kind === 'git-commit' && gitState"
+      :changes="gitState.changes"
+      :truncated="gitState.changesTruncated"
+      :initial-selected="gitCommitSelection"
+      @confirm="onConfirmGitCommit"
+      @cancel="dismissDialog"
+    />
+
+    <WorkspaceConfirmDialog
+      v-if="pendingAction?.kind === 'git-push' && gitState"
+      :title="t.gitPushConfirmTitle"
+      :message="gitPushConfirmText()"
+      :confirm-label="t.gitPushConfirm"
+      :cancel-label="t.cancel"
+      :confirm-on-enter="false"
+      @confirm="onConfirmGitPush"
+      @cancel="dismissDialog"
+    />
+
     <Teleport to="body">
       <div
         v-if="dragGhost"
@@ -1001,6 +1298,90 @@ onBeforeUnmount(() => {
   background: var(--bg-secondary);
   flex-shrink: 0;
   height: 32px;
+}
+
+.ws-git-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  row-gap: 6px;
+  /* Extra right padding clears the resize handle's hit area (a few px
+     reserved along the sidebar's right edge, see .ws-resize-handle) so its
+     buttons stay reliably clickable even at the minimum sidebar width. */
+  padding: 6px 10px 6px 6px;
+  border-bottom: 1px solid var(--border-primary);
+  background: var(--bg-tertiary);
+}
+
+.ws-git-branch {
+  min-width: 120px;
+  max-width: 180px;
+  font-size: 12px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-primary);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.ws-git-btn {
+  border: 1px solid var(--border-primary);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 4px 8px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ws-git-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ws-git-btn-primary {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.ws-git-btn-warning {
+  border-color: #d97706;
+  color: #d97706;
+  font-weight: 600;
+}
+
+.ws-git-state {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ws-git-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #16a34a;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12) inset;
+}
+
+.ws-git-dot.dirty {
+  background: #d97706;
+}
+
+.ws-git-message {
+  padding: 0 8px 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ws-title {

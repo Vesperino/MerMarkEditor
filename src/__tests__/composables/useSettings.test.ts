@@ -32,6 +32,11 @@ describe('useSettings', () => {
       expect(settings.value.autoSave).toBe(false);
     });
 
+    it('should have the Git bar off by default', () => {
+      const { settings } = useSettings();
+      expect(settings.value.gitBarEnabled).toBe(false);
+    });
+
     it('should load settings from localStorage if available', () => {
       localStorageMock.getItem.mockReturnValueOnce(JSON.stringify({ autoSave: true }));
 

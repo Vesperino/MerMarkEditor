@@ -7,13 +7,15 @@ import { onMounted, onUnmounted } from 'vue';
  * danger color.
  */
 
-defineProps<{
+const props = withDefaults(defineProps<{
   title: string;
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
-}>();
+  /** Enter confirms by default; turn off for actions that must be a deliberate click (e.g. git push). */
+  confirmOnEnter?: boolean;
+}>(), { confirmOnEnter: true });
 
 const emit = defineEmits<{
   (e: 'confirm'): void;
@@ -24,7 +26,7 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault();
     emit('cancel');
-  } else if (e.key === 'Enter') {
+  } else if (e.key === 'Enter' && props.confirmOnEnter) {
     e.preventDefault();
     emit('confirm');
   }

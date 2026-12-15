@@ -542,6 +542,9 @@ const {
     // the file watcher is registered so external edits (e.g., AI) are
     // detected and trigger an editor reload.
     watchFile(filePath, content);
+    // Let the Git bar know a file just hit disk: it refreshes its local
+    // status (no network) and ticks the file by default in the commit dialog.
+    workspace.notifyFileSaved(filePath);
   },
   onAnchorNotFound: (anchor: string) => {
     showToastNotification(t.value.anchorNotFound(anchor), 'warning');

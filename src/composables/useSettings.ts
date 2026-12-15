@@ -162,6 +162,8 @@ export interface AppSettings {
   /** @deprecated migration/compatibility field; active typography uses documentStyleOverrides. */
   editorLineHeight: number;
   spellcheck: boolean;
+  /** Show the Git bar (branch, Sync, Commit, Push) in the workspace sidebar. Off by default. */
+  gitBarEnabled: boolean;
   expandTabs: boolean;
   showLineNumbers: boolean;
   editorMargin: EditorMargin;
@@ -398,6 +400,7 @@ function getDefaultSettings(): AppSettings {
     codeFontFamily: 'fira-code',
     editorLineHeight: 1.6,
     spellcheck: false,
+    gitBarEnabled: false,
     expandTabs: false,
     showLineNumbers: false,
     editorMargin: 'small',
@@ -608,6 +611,10 @@ export function useSettings() {
     settings.value.spellcheck = value;
   };
 
+  const setGitBarEnabled = (value: boolean) => {
+    settings.value.gitBarEnabled = value;
+  };
+
   const setExpandTabs = (value: boolean) => {
     settings.value.expandTabs = value;
   };
@@ -742,6 +749,7 @@ export function useSettings() {
     setCodeFontFamily,
     setEditorLineHeight,
     setSpellcheck,
+    setGitBarEnabled,
     setExpandTabs,
     setShowLineNumbers,
     setEditorMargin,

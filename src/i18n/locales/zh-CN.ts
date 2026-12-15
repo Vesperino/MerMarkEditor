@@ -719,6 +719,88 @@ const zhCN: Translations = {
   newFileMarpDesc: '带起始模板的幻灯片',
   marpSeedTitle: '演示文稿标题',
   marpSeedSubtitle: '副标题',
+
+  // Git bar (opt-in, manual)
+  gitBarSetting: 'Git 工具栏',
+  gitBarSettingHint: '在侧边栏显示分支以及“同步”“提交”“推送”。不会自动执行任何操作：在您点击之前，不会进行拉取、更新、提交或推送。',
+  gitBarLabel: 'Git',
+  gitBranchLabel: '分支',
+  gitSync: '同步',
+  gitSyncTitle: '从远程获取更新，并在安全时更新当前分支',
+  gitCommit: '提交…',
+  gitCommitTitle: '选择文件并在本地提交',
+  gitPush: '推送',
+  gitPushTitle: '发布本地提交',
+  gitStateClean: '没有本地更改',
+  gitStateDirty: '有本地更改',
+  gitAheadTitle: (n: number) => `${n} 个提交尚未推送`,
+  gitBehindTitle: (n: number) => `远程有 ${n} 个新提交`,
+  gitNoRepo: '此工作区中没有 Git 仓库。',
+  gitSwitched: (branch: string) => `已切换到 ${branch}。`,
+  gitSyncMessage: (outcome: string) => {
+    switch (outcome) {
+      case 'pulled': return '已从远程更新。';
+      case 'behind_dirty': return '远程有新提交，但您有本地更改。请先提交或放弃这些更改；未做任何修改。';
+      case 'behind_unsaved': return '远程有新提交。请先保存已打开的文件；未做任何修改。';
+      case 'no_upstream': return '已获取。此分支尚未发布。';
+      case 'pull_failed': return '无法自动更新此分支（历史可能已分叉）。未做任何修改。';
+      default: return '已是最新。';
+    }
+  },
+  gitCommitDialogTitle: '提交更改',
+  gitCommitMessageLabel: '提交说明',
+  gitCommitMessagePlaceholder: '描述您的更改',
+  gitCommitFilesLabel: '要提交的文件',
+  gitCommitSelectAll: '全选',
+  gitCommitSelectNone: '全不选',
+  gitCommitSelectedCount: (selected: number, total: number) => `已选择 ${selected} / ${total}`,
+  gitCommitHint: '本次会话中在 MerMark 里保存过的文件已预先选中。只会提交勾选的文件。不会推送。',
+  gitCommitNoChanges: '没有更改的文件。',
+  gitCommitTruncated: '列表已截断；其余请在 MerMark 之外使用 Git 处理。',
+  gitCommitConfirm: '提交',
+  gitCommitMessageRequired: '必须填写提交说明',
+  gitChangeKind: (code: string) => {
+    switch (code) {
+      case 'M': return '已修改';
+      case 'A': return '已添加';
+      case 'D': return '已删除';
+      case 'R': return '已重命名';
+      case 'C': return '已复制';
+      case 'T': return '类型已更改';
+      case 'U': return '冲突（请在 MerMark 之外解决）';
+      case '?': return '新文件（未跟踪）';
+      default: return code;
+    }
+  },
+  gitCommitted: '已在本地提交。使用“推送”发布。',
+  gitPushed: '已推送。',
+  gitPushConfirmTitle: '推送到远程？',
+  gitPushConfirmMessage: (branch: string, ahead: number) => `将“${branch}”上的 ${ahead} 个本地提交发布到远程。`,
+  gitPushProtectedWarning: (branch: string) => `“${branch}”是主分支，其他人可能依赖它。`,
+  gitPushNewBranchMessage: (branch: string) => `将新分支“${branch}”发布到远程。`,
+  gitPushConfirm: '推送',
+  gitErrorMessage: (code: string) => {
+    switch (code) {
+      case 'path_outside_workspace': return '此文件夹不是已打开的工作区。';
+      case 'invalid_path': return '无法读取工作区文件夹。';
+      case 'git_not_found': return '未安装 Git，或不在 PATH 中。';
+      case 'git_spawn_failed': return '无法启动 Git。';
+      case 'timeout': return 'Git 耗时过长，已被停止。';
+      case 'not_a_repo': return '此工作区中没有 Git 仓库。';
+      case 'operation_in_progress': return '正在进行合并、变基或类似操作。请先在 MerMark 之外完成。';
+      case 'invalid_branch': return '该分支不可用。';
+      case 'no_remote': return '此仓库没有远程。';
+      case 'detached_head': return '当前不在任何分支上（分离的 HEAD）。';
+      case 'empty_message': return '必须填写提交说明。';
+      case 'nothing_selected': return '请至少选择一个文件。';
+      case 'unknown_file': return '所选文件已没有更改。请刷新后重试。';
+      case 'unmerged_file': return '所选文件存在合并冲突。';
+      case 'nothing_to_commit': return '所选文件没有可提交的内容。';
+      case 'identity_unknown': return 'Git 不知道您是谁。请先设置 user.name 和 user.email。';
+      case 'git_failed': return 'Git 报告了错误。';
+      default: return '出了点问题。';
+    }
+  },
 };
 
 export default zhCN;
