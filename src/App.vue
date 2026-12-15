@@ -52,7 +52,7 @@ import FileConflictModal from './components/FileConflictModal.vue';
 import { useAutoUpdate } from './composables/useAutoUpdate';
 import { useCodeView } from './composables/useCodeView';
 import { useSplitEditor } from './composables/useSplitEditor';
-import { useScrollSync } from './composables/useScrollSync';
+import { holdScrollRatio, scrollRatioOf, useScrollSync } from './composables/useScrollSync';
 import { useSettings } from './composables/useSettings';
 import { useSplitView } from './composables/useSplitView';
 import { useFileOperations } from './composables/useFileOperations';
@@ -894,6 +894,20 @@ const {
 
 // Proportional scroll-sync between the split code pane and the live preview.
 const scrollSync = useScrollSync();
+let cancelSplitScrollHold: (() => void) | null = null;
+// True while a hold is running and has not yet attached the scroll-sync.
+let pendingSplitAttach = false;
+const clearSplitScrollHold = () => {
+  cancelSplitScrollHold?.();
+  cancelSplitScrollHold = null;
+  pendingSplitAttach = false;
+};
+const attachSplitScrollSync = () => {
+  pendingSplitAttach = false;
+  const codeEl = document.querySelector<HTMLElement>('.split-editor-code .cm-scroller');
+  const previewEl = document.querySelector<HTMLElement>('.split-editor-preview .editor-container');
+  if (codeEl && previewEl) scrollSync.attach(codeEl, previewEl);
+};
 
 // Latest HTML emitted by the read-only preview editor. Committed back to the
 // code source only on a real in-preview edit (see onSplitPreviewChanged).
@@ -917,6 +931,9 @@ const enterSplitEditor = (html: string): void => {
 // new edit into the old tab. This is why manual enter/exit seeding was removed
 // from switchToTabFromSplitEditor and onFileOpened.
 watch([activeTabId, () => !!activeTab.value.image], ([, isImage], [oldId]) => {
+  // A cancelled hold never reaches onDone, so attach the sync ourselves below.
+  const needsSplitAttach = pendingSplitAttach;
+  clearSplitScrollHold();
   const oldTab = splitState.value.panes.flatMap(p => p.tabs).find(t => t.id === oldId);
   if (oldTab && !oldTab.image && splitEditorActive.value && splitSourceTabId.value === oldId) {
     oldTab.content = markdownToHtml(splitMarkdownSource.value);
@@ -943,16 +960,25 @@ watch([activeTabId, () => !!activeTab.value.image], ([, isImage], [oldId]) => {
     return;
   }
 
-  if (splitEditorActive.value) enterSplitEditor(tab.content || '<p></p>');
+  if (splitEditorActive.value) {
+    enterSplitEditor(tab.content || '<p></p>');
+    if (needsSplitAttach) void nextTick(() => { if (splitEditorActive.value) attachSplitScrollSync(); });
+  }
   if (codeView.value) {
     seedCodeContent(sourcePreservingMarkdown(tab?.content || '<p></p>', tab?.sourceMarkdown ?? tab?.originalMarkdown));
   }
 });
 
 const toggleSplitEditor = async () => {
+  clearSplitScrollHold();
   if (!splitEditorActive.value) {
+    const initialScrollRatio = codeView.value
+      ? (getCodeEditor()?.getScrollRatio()
+        ?? scrollRatioOf(document.querySelector<HTMLElement>('.code-view-area .cm-scroller')))
+      : scrollRatioOf(document.querySelector<HTMLElement>(DOM_SELECTORS.ACTIVE_EDITOR_CONTAINER));
     if (codeView.value) {
       await toggleCodeView();
+      if (codeView.value) return;
     }
     // Read the live editor HTML so the latest (still-debounced) edit isn't lost
     // when seeding the markdown source.
@@ -964,13 +990,30 @@ const toggleSplitEditor = async () => {
     enterSplitEditor(html);
     splitEditorActive.value = true;
     await nextTick();
-    const codeEl = document.querySelector<HTMLElement>('.split-editor-code .cm-scroller');
-    const previewEl = document.querySelector<HTMLElement>('.split-editor-preview .editor-container');
-    if (codeEl && previewEl) scrollSync.attach(codeEl, previewEl);
+    if (initialScrollRatio > 0) {
+      // Attach only after the programmatic scrolling settles, so its synthetic
+      // scroll events cannot claim pane ownership before the user interacts.
+      pendingSplitAttach = true;
+      cancelSplitScrollHold = holdScrollRatio(
+        [
+          () => document.querySelector<HTMLElement>('.split-editor-code .cm-scroller'),
+          () => document.querySelector<HTMLElement>('.split-editor-preview .editor-container'),
+        ],
+        initialScrollRatio,
+        { onDone: attachSplitScrollSync },
+      );
+    } else {
+      attachSplitScrollSync();
+    }
     isLoadingContent.value = false;
     return;
   }
 
+  const previewEl = document.querySelector<HTMLElement>('.split-editor-preview .editor-container');
+  const codeEl = document.querySelector<HTMLElement>('.split-editor-code .cm-scroller');
+  const splitScrollRatio = previewEl && previewEl.scrollHeight > previewEl.clientHeight
+    ? scrollRatioOf(previewEl)
+    : scrollRatioOf(codeEl);
   scrollSync.detach();
   const html = exitSplitEditor();
   if (activeTab.value) {
@@ -981,6 +1024,12 @@ const toggleSplitEditor = async () => {
   isLoadingContent.value = true;
   splitEditorActive.value = false;
   await nextTick();
+  if (splitScrollRatio > 0) {
+    cancelSplitScrollHold = holdScrollRatio(
+      [() => document.querySelector<HTMLElement>(DOM_SELECTORS.ACTIVE_EDITOR_CONTAINER)],
+      splitScrollRatio,
+    );
+  }
   isLoadingContent.value = false;
 };
 
