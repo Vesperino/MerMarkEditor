@@ -118,10 +118,34 @@ fn git_command(cwd: &Path, args: &[&str]) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // Git must act on the folder the user opened, not on whatever repository
+    // or askpass helper the app's own launch environment points to.
+    for var in INHERITED_ENV_TO_DROP {
+        cmd.env_remove(var);
+    }
+    // Own process group, so a timeout can stop git together with the ssh,
+    // git-remote-https and hook processes it started (see `kill_process_tree`).
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     // No flashing console window on Windows (same helper the AI CLI uses).
     crate::ai::cli::hide_console_std(&mut cmd);
     cmd
 }
+
+/// Variables from the parent environment that would redirect git to another
+/// repository, or pop up a password dialog instead of failing quietly.
+/// Credential helpers configured in git itself keep working.
+const INHERITED_ENV_TO_DROP: [&str; 9] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+];
 
 fn drain<R: Read + Send + 'static>(reader: Option<R>) -> mpsc::Receiver<Vec<u8>> {
     let (tx, rx) = mpsc::channel();
@@ -146,6 +170,16 @@ fn kill_process_tree(child: &mut std::process::Child) {
             .stderr(Stdio::null());
         crate::ai::cli::hide_console_std(&mut tk);
         let _ = tk.status();
+    }
+    #[cfg(unix)]
+    {
+        // `git_command` made the child a process group leader (pgid == pid):
+        // signal the whole group, not just git.
+        let pgid = child.id() as libc::pid_t;
+        // SAFETY: plain syscall with a pid we own; a negative pid targets the group.
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -1056,5 +1090,47 @@ mod real_git_tests {
             Ok(o) => panic!("expected timeout, got success={}", o.success),
         }
         assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    }
+
+    /// The timeout must stop what git started too (ssh, hooks, helpers), not only git.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_timeout_kills_the_processes_git_started() {
+        let Some(f) = fixture("timeout-tree") else { return };
+        let cwd = fs::canonicalize(&f.work).unwrap();
+        let pid_file = f.work.parent().unwrap().join("grandchild.pid");
+        // git -> sh (alias) -> sleep: write the pid of the long-running grandchild, then wait.
+        let alias = format!("alias.slow=!echo $$ > '{}'; exec sleep 30", pid_file.display());
+        let r = run_git_raw(&cwd, &["-c", &alias, "slow"], Duration::from_millis(1500));
+        assert_eq!(r.err().map(|e| e.code), Some("timeout".to_string()));
+
+        let pid: u32 = fs::read_to_string(&pid_file).expect("the alias ran").trim().parse().unwrap();
+        // Dead = no /proc entry, or a zombie that only waits to be reaped.
+        let alive = |pid: u32| {
+            fs::read_to_string(format!("/proc/{pid}/stat"))
+                .map(|s| !s.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z'))
+                .unwrap_or(false)
+        };
+        for _ in 0..50 {
+            if !alive(pid) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(!alive(pid), "the grandchild process {pid} survived the timeout");
+    }
+
+    #[test]
+    fn git_does_not_inherit_variables_that_redirect_it() {
+        let cmd = git_command(Path::new("."), &["status"]);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        for var in INHERITED_ENV_TO_DROP {
+            assert!(
+                envs.iter().any(|(k, v)| *k == std::ffi::OsStr::new(var) && v.is_none()),
+                "{var} must be removed from the child environment"
+            );
+        }
+        // The hardening variables stay.
+        assert!(envs.iter().any(|(k, v)| *k == std::ffi::OsStr::new("GIT_TERMINAL_PROMPT") && v.is_some()));
     }
 }
