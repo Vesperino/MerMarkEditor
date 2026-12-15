@@ -1,4 +1,5 @@
 import { ref, computed, type Ref, type ComputedRef } from 'vue';
+import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { readTextFile, writeTextFile, rename, remove } from '@tauri-apps/plugin-fs';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
@@ -6,6 +7,7 @@ import { markdownToHtml, generateSlug } from '../utils/markdown-converter';
 import { captureMarkdownSave, matchesMarkdownSave, type MarkdownContent, type MarkdownSaveSnapshot } from '../utils/markdown-save';
 import { isImageFile, toForwardSlashes } from '../utils/image-file-utils';
 import { resolveImageLink } from '../utils/image-resolver';
+import { isMacPlatform } from '../utils/platform';
 import { aiCommands } from '../services/aiCommands';
 import type { Tab, TabImage } from './useTabs';
 import { EMPTY_TAB_CONTENT, DEFAULT_FILE_NAME, DOM_SELECTORS, LARGE_FILE_CHAR_THRESHOLD } from '../constants';
@@ -231,18 +233,21 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     const tmpPath = filePath + '.tmp';
     try {
       markSaveStart?.(filePath);
-      await writeTextFile(tmpPath, content);
-      // Verify written content matches expected
-      const written = await readTextFile(tmpPath);
-      if (written !== content) {
-        throw new Error('Atomic save verification failed: written content does not match');
+      if (isMacPlatform() && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
+
+      try {
+        await writeTextFile(tmpPath, content);
+        const written = await readTextFile(tmpPath);
+        if (written !== content) {
+          throw new Error('Atomic save verification failed: written content does not match');
+        }
+        await rename(tmpPath, filePath);
+      } catch (error) {
+        try { await remove(tmpPath); } catch { /* temp file may not exist */ }
+        throw error;
       }
-      await rename(tmpPath, filePath);
+    } finally {
       markSaveEnd?.(filePath, content);
-    } catch (error) {
-      markSaveEnd?.(filePath, content); // release watcher guard even on failure
-      try { await remove(tmpPath); } catch { /* temp file may not exist */ }
-      throw error;
     }
   };
 

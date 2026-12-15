@@ -1865,15 +1865,14 @@ const openFileWithCrossWindowCheck = async (filePath: string): Promise<void> => 
     if (windowWithFile && windowWithFile !== currentWindowLabel) {
       // File is open in another window - focus that window
       console.log(`[App] File already open in window ${windowWithFile}, focusing...`);
-      await focusWindowWithFile(filePath);
-      return;
+      if (await focusWindowWithFile(filePath)) return;
     }
 
     // File not open anywhere - open it normally
     await openFileFromPath(filePath);
 
     // Register the file after successful open
-    if (currentWindowLabel) {
+    if (currentWindowLabel && findTabByFilePathSplit(filePath)) {
       await registerOpenFile(filePath, currentWindowLabel);
     }
   } catch (error) {
@@ -1939,43 +1938,56 @@ onMounted(async () => {
   // Check for file path from URL query parameters (for new windows created via drag)
   const { getFilePathFromUrl } = useWindowManager();
   const urlFilePath = getFilePathFromUrl();
-  let hasExplicitFile = false;
+  const editorWindow = getCurrentWindow();
+  const isMainWindow = editorWindow.label === 'main';
+  await nextTick();
 
-  // Register before reading pending open state so macOS open-document events
-  // cannot race past the frontend during cold start.
-  try {
-    unlistenOpenFile = await listen<string>('open-file', (event) => {
-      hasExplicitFile = true;
-      openFileWithCrossWindowCheck(event.payload);
-    });
-  } catch (error) {
-    console.error('Błąd nasłuchiwania zdarzeń:', error);
-  }
+  let hasExplicitFile = Boolean(urlFilePath);
+  let openFileWork = Promise.resolve();
 
-  if (urlFilePath) {
-    hasExplicitFile = true;
-    console.log('[App] Opening file from URL:', urlFilePath);
-    await nextTick();
-    setTimeout(() => openFileWithCrossWindowCheck(urlFilePath), 100);
-  } else {
-    // Check for file path from CLI arguments (for main window / file associations)
+  const openPendingFiles = async () => {
     try {
-      const filePath = await invoke<string | null>('get_open_file_path');
-      if (filePath) {
+      let completedId: number | null = null;
+      while (true) {
+        const request: { id: number; path: string } | null = await invoke(
+          'next_pending_open_file', { completedId },
+        );
+        if (!request) return;
         hasExplicitFile = true;
-        await nextTick();
-        setTimeout(() => openFileWithCrossWindowCheck(filePath), 100);
+        await openFileWithCrossWindowCheck(request.path);
+        completedId = request.id;
       }
     } catch (error) {
-      console.error('Błąd pobierania ścieżki pliku:', error);
+      console.error('[App] Error opening files from the OS:', error);
     }
+  };
+
+  // Subscribe before draining the native queue. Serialize opens and session
+  // restore so a Finder request during restore ends up as the active tab.
+  try {
+    unlistenOpenFile = await editorWindow.listen('open-files-available', () => {
+      openFileWork = openFileWork.then(openPendingFiles);
+    });
+  } catch (error) {
+    console.error('[App] Error listening for files from the OS:', error);
   }
 
-  // Restore previous session if no explicit file was provided
-  if (!hasExplicitFile) {
-    const session = getSavedSession();
+  // Not awaited: listeners and timers below must not wait for opening or
+  // session restore. The chain never rejects, so later links always run.
+  openFileWork = openFileWork.then(async () => {
+    if (urlFilePath) {
+      try {
+        await openFileWithCrossWindowCheck(urlFilePath);
+      } catch (error) {
+        console.error('[App] Error opening the file from the URL:', error);
+      }
+    }
+    await openPendingFiles();
+    // Additional editor windows start with their own document. The main
+    // window owns the shared session restored on the next launch.
+    if (!isMainWindow) return;
+    const session = hasExplicitFile ? null : getSavedSession();
     if (session) {
-      await nextTick();
       for (const pane of session.panes) {
         for (const tab of pane.tabs) {
           try {
@@ -1986,10 +1998,10 @@ onMounted(async () => {
         }
       }
     }
-  }
-
-  // Start persisting session state
-  startSessionWatching();
+    startSessionWatching(hasExplicitFile);
+  }).catch((error) => {
+    console.error('[App] Error opening files at startup:', error);
+  });
 
   // Listen for tab transfer events (from other windows)
   try {

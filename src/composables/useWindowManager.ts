@@ -16,9 +16,7 @@ export function useWindowManager() {
   };
 
   const getFilePathFromUrl = (): string | null => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const filePath = urlParams.get('file');
-    return filePath ? decodeURIComponent(filePath) : null;
+    return new URLSearchParams(window.location.search).get('file');
   };
 
   const getAllWindows = async (): Promise<string[]> => {
