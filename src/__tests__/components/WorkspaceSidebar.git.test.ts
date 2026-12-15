@@ -126,15 +126,46 @@ describe('Git bar in the workspace sidebar', () => {
     expect(callsOf('git_get_context')).toHaveLength(1);
   });
 
-  it('a save refreshes the local status after a debounce, still without network commands', async () => {
+  it('saving a file never starts a git command, not even the local status', async () => {
     await mountBar(true);
     invokeMock.mockClear();
     vi.useFakeTimers();
     ws.notifyFileSaved('/one/a.md');
     ws.notifyFileSaved('/one/b.md');
     await nextTick();
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(gitCalls()).toEqual([]);
+  });
+
+  it('the refresh button re-reads only the local status', async () => {
+    await mountBar(true);
+    invokeMock.mockClear();
+    await wrapper!.get('[data-testid="git-refresh"]').trigger('click');
+    await flushPromises();
     expect(gitCalls().map((c) => c[0])).toEqual(['git_get_context']);
+  });
+
+  it('switching branches is refused while open files have unsaved changes', async () => {
+    await mountBar(true);
+    ws.dirtyPaths.value = new Set(['/one/a.md']);
+    invokeMock.mockClear();
+    const select = wrapper!.get<HTMLSelectElement>('.ws-git-branch');
+    await select.setValue('main');
+    await flushPromises();
+    expect(callsOf('git_checkout_branch')).toHaveLength(0);
+    expect(wrapper!.get('[data-testid="git-message"]').text()).toBe(
+      'Save or discard the unsaved changes in your open files before switching branches.',
+    );
+    expect(select.element.value).toBe('dev');
+  });
+
+  it('switching branches works once nothing is unsaved', async () => {
+    await mountBar(true);
+    ws.dirtyPaths.value = new Set();
+    await wrapper!.get<HTMLSelectElement>('.ws-git-branch').setValue('main');
+    await flushPromises();
+    expect(callsOf('git_checkout_branch')).toHaveLength(1);
+    expect(callsOf('git_checkout_branch')[0][1]).toEqual({ path: '/one', branch: 'main' });
   });
 
   it('Sync is an explicit click and passes allowPull=false while files are unsaved', async () => {

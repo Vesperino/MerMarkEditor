@@ -556,6 +556,8 @@ export interface Translations {
   // Git bar (opt-in, manual)
   gitBarSetting: string;
   gitBarSettingHint: string;
+  gitBranchBlockedUnsaved: string;
+  gitRefreshTitle: string;
   gitBarLabel: string;
   gitBranchLabel: string;
   gitSync: string;
