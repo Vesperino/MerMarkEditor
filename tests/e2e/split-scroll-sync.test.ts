@@ -78,15 +78,25 @@ test('opening Code + Preview from Code view preserves the reading position', asy
   await page.locator('.code-toggle-btn').first().click();
   const codeOnly = page.locator('.code-view-area .cm-scroller');
   await expect(codeOnly).toBeVisible();
-  // Wait for useCodeView's post-switch highlight lock (100ms) to clear before switching views.
-  await page.waitForTimeout(200);
-  await codeOnly.evaluate((element) => {
-    element.scrollTop = (element.scrollHeight - element.clientHeight) * 0.6;
-  });
+  // useCodeView has a short post-switch highlight lock that can overwrite an
+  // early scroll, so keep applying the scroll until it sticks.
+  await expect.poll(async () => {
+    await codeOnly.evaluate((element) => {
+      element.scrollTop = (element.scrollHeight - element.clientHeight) * 0.6;
+    });
+    return Math.abs(await codeOnly.evaluate(ratio) - 0.6);
+  }, { intervals: [50, 100, 200] }).toBeLessThan(0.02);
 
-  await page.locator('.split-editor-toggle-btn').first().click();
   const code = page.locator('.split-editor-code .cm-scroller');
   const preview = page.locator('.split-editor-preview .editor-container');
+  // The Code toggle ignores clicks while its own switch is still in flight, so
+  // retry the click until the split view actually opens.
+  await expect.poll(async () => {
+    if (await code.count() === 0) {
+      await page.locator('.split-editor-toggle-btn').first().click();
+    }
+    return code.count();
+  }, { intervals: [100, 200, 300] }).toBe(1);
   await expect(code).toBeVisible();
   await expect.poll(async () => Math.abs(await code.evaluate(ratio) - 0.6)).toBeLessThan(0.1);
   await expect.poll(async () => Math.abs(await preview.evaluate(ratio) - 0.6)).toBeLessThan(0.1);
