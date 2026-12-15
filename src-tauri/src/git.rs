@@ -1102,7 +1102,7 @@ mod real_git_tests {
         // git -> sh (alias) -> sleep: write the pid of the long-running grandchild, then wait.
         let alias = format!("alias.slow=!echo $$ > '{}'; exec sleep 30", pid_file.display());
         let r = run_git_raw(&cwd, &["-c", &alias, "slow"], Duration::from_millis(1500));
-        assert_eq!(r.err().map(|e| e.code), Some("timeout".to_string()));
+        assert_eq!(r.err().map(|e| e.code), Some("timeout"));
 
         let pid: u32 = fs::read_to_string(&pid_file).expect("the alias ran").trim().parse().unwrap();
         // Dead = no /proc entry, or a zombie that only waits to be reaped.
