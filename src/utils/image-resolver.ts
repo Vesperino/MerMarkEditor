@@ -76,6 +76,56 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function blobToDataUri(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+const PRINT_INLINE_CONCURRENCY = 4;
+
+/**
+ * The separate print webview cannot load blob URLs owned by the editor.
+ * Copy the displayed bytes into the print document without re-reading files.
+ */
+export async function inlineBlobImages(doc: Document): Promise<void> {
+  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[src^="blob:"]'));
+  const uniqueUrls = [...new Set(images.map(img => img.src))];
+  const dataUris = new Map<string, string>();
+  let next = 0;
+
+  const worker = async () => {
+    while (next < uniqueUrls.length) {
+      const src = uniqueUrls[next++];
+      try {
+        const response = await fetch(src);
+        if (!response.ok) throw new Error(response.statusText);
+        let blob = await response.blob();
+        if (!blob.type) {
+          const original = images.find(img => img.src === src)?.getAttribute('data-original-src');
+          blob = new Blob([blob], { type: mimeForPath(original ?? '') });
+        }
+        dataUris.set(src, await blobToDataUri(blob));
+      } catch (error) {
+        // A revoked URL should not prevent the rest of the document from printing.
+        console.warn('[ImageResolver] Failed to inline a print image', error);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PRINT_INLINE_CONCURRENCY, uniqueUrls.length) }, worker));
+
+  for (const img of images) {
+    const uri = dataUris.get(img.src);
+    if (!uri) continue;
+    img.src = uri;
+    // Only needed for Markdown round-tripping; it would bloat the printed HTML.
+    img.removeAttribute('data-original-src');
+  }
+}
+
 const dataUriCache = new Map<string, string>();
 const DATA_URI_CACHE_MAX = 40;
 
