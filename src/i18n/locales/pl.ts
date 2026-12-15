@@ -723,6 +723,7 @@ const pl: Translations = {
   // Git bar (opt-in, manual)
   gitBarSetting: 'Pasek Git',
   gitBarSettingHint: 'Pokazuje w panelu bocznym gałąź oraz przyciski Synchronizuj, Zatwierdź i Wypchnij. Nic nie dzieje się samo: żadne pobieranie, aktualizacja, commit ani push nie nastąpi bez Twojego kliknięcia.',
+  gitBarSettingTrust: 'Włączaj tylko dla folderów, którym ufasz: Git wykonuje konfigurację repozytorium (filtry oraz hooki przy commit, pull i push).',
   gitBranchBlockedUnsaved: 'Zapisz lub odrzuć niezapisane zmiany w otwartych plikach przed zmianą gałęzi.',
   gitRefreshTitle: 'Odczytaj ponownie lokalny status Git (bez sieci)',
   gitBarLabel: 'Git',

@@ -989,7 +989,7 @@ onUnmounted(() => {
                 </div>
               </div>
             </div>
-            <p class="git-bar-hint">{{ t.gitBarSettingHint }}</p>
+            <p class="git-bar-hint">{{ t.gitBarSettingHint }} {{ t.gitBarSettingTrust }}</p>
 
           </div>
 

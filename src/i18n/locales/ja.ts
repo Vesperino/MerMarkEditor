@@ -723,6 +723,7 @@ const ja: Translations = {
   // Git bar (opt-in, manual)
   gitBarSetting: 'Git バー',
   gitBarSettingHint: 'サイドバーにブランチと「同期」「コミット」「プッシュ」を表示します。自動では何も実行されません。クリックするまで、フェッチ、プル、コミット、プッシュは行われません。',
+  gitBarSettingTrust: '信頼できるフォルダーでのみ有効にしてください。Git はリポジトリの設定（フィルターや、コミット・プル・プッシュ時のフック）を実行します。',
   gitBranchBlockedUnsaved: 'ブランチを切り替える前に、開いているファイルの未保存の変更を保存するか破棄してください。',
   gitRefreshTitle: 'ローカルの Git ステータスを再読み込み（ネットワークなし）',
   gitBarLabel: 'Git',

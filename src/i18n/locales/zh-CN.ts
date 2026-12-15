@@ -723,6 +723,7 @@ const zhCN: Translations = {
   // Git bar (opt-in, manual)
   gitBarSetting: 'Git 工具栏',
   gitBarSettingHint: '在侧边栏显示分支以及“同步”“提交”“推送”。不会自动执行任何操作：在您点击之前，不会进行拉取、更新、提交或推送。',
+  gitBarSettingTrust: '仅对您信任的文件夹启用：Git 会执行仓库自身的配置（过滤器，以及提交、拉取和推送时的钩子）。',
   gitBranchBlockedUnsaved: '切换分支前，请先保存或放弃已打开文件中的未保存更改。',
   gitRefreshTitle: '重新读取本地 Git 状态（不联网）',
   gitBarLabel: 'Git',
