@@ -24,7 +24,7 @@ describe('inlineBlobImages', () => {
 
     expect(fetchImage).toHaveBeenCalledTimes(1);
     expect(fetchImage).toHaveBeenCalledWith('blob:chart');
-    expect(doc.images[0].dataset.originalSrc).toBe('figures/chart.jpg');
+    expect(doc.images[0].hasAttribute('data-original-src')).toBe(false);
     expect(Array.from(doc.images, img => img.getAttribute('src'))).toEqual([
       'data:image/jpeg;base64,/9j/', 'data:image/jpeg;base64,/9j/',
       'https://example.com/photo.png', 'data:image/png;base64,AQID', 'missing.png',
@@ -42,5 +42,35 @@ describe('inlineBlobImages', () => {
 
     expect(doc.images[0].src).toBe('blob:gone');
     expect(doc.images[1].src).toBe('data:image/png;base64,AQID');
+  });
+
+  it('falls back to the extension, then image/png, when the blob has no type', async () => {
+    const doc = new DOMParser().parseFromString(
+      '<img src="blob:a" data-original-src="x/pic.jpg"><img src="blob:b">', 'text/html');
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]))));
+
+    await inlineBlobImages(doc);
+
+    expect(doc.images[0].src).toBe('data:image/jpeg;base64,AQID');
+    expect(doc.images[1].src).toBe('data:image/png;base64,AQID');
+  });
+
+  it('fetches at most 4 blobs at a time', async () => {
+    const doc = new DOMParser().parseFromString(
+      Array.from({ length: 10 }, (_, i) => `<img src="blob:n${i}">`).join(''), 'text/html');
+    let active = 0;
+    let peak = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise(r => setTimeout(r, 5));
+      active--;
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'image/png' } });
+    }));
+
+    await inlineBlobImages(doc);
+
+    expect(peak).toBe(4);
+    expect(Array.from(doc.images).every(img => img.src.startsWith('data:image/png;base64,'))).toBe(true);
   });
 });
