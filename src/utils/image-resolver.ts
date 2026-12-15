@@ -76,6 +76,32 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/**
+ * The separate print webview cannot load blob URLs owned by the editor.
+ * Copy the displayed bytes into the print document without re-reading files.
+ */
+export async function inlineBlobImages(doc: Document): Promise<void> {
+  const dataUris = new Map<string, string>();
+  for (const img of doc.querySelectorAll<HTMLImageElement>('img[src^="blob:"]')) {
+    const src = img.src;
+    try {
+      let uri = dataUris.get(src);
+      if (!uri) {
+        const response = await fetch(src);
+        if (!response.ok) throw new Error(response.statusText);
+        const type = response.headers.get('Content-Type') ?? 'application/octet-stream';
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        uri = `data:${type};base64,${bytesToBase64(bytes)}`;
+        dataUris.set(src, uri);
+      }
+      img.src = uri;
+    } catch (error) {
+      // A revoked URL should not prevent the rest of the document from printing.
+      console.warn('[ImageResolver] Failed to inline a print image', error);
+    }
+  }
+}
+
 const dataUriCache = new Map<string, string>();
 const DATA_URI_CACHE_MAX = 40;
 

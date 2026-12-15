@@ -3,6 +3,7 @@ import { documentPrintCss, loadPrintFonts } from '../styles/document-themes/prin
 import type { ResolvedDocumentStyle } from '../styles/document-themes';
 import { invoke } from '@tauri-apps/api/core';
 import { serializeEditorContent } from '../utils/documentSerializer';
+import { inlineBlobImages } from '../utils/image-resolver';
 import printCssRaw from '../styles/print.css?raw';
 import { mathPrintCss } from '../utils/math-print';
 import { renderMathNodes } from '../utils/math';
@@ -456,7 +457,9 @@ export async function printDocument(doc: string, settings: PdfSettings, meta: Do
   if (!isChromiumWebview) {
     try {
       await paginatePrintDocument(iframe, doc, settings, meta);
-      await invoke('print_document', { html: serializePaged(iframe.contentDocument!), pageSize: settings.pageSize });
+      const paged = iframe.contentDocument!;
+      await inlineBlobImages(paged);
+      await invoke('print_document', { html: serializePaged(paged), pageSize: settings.pageSize });
     } finally {
       iframe.remove();
     }

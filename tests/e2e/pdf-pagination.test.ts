@@ -8,9 +8,9 @@ const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQD
 const HEADER = { enabled: true, left: '{title}', center: '', right: 'Confidential' };
 const FOOTER = { enabled: true, left: '{path}', center: '', right: '{page}/{pages}' };
 
-async function open(page: Page, markdown: string, pdfSettings: Record<string, unknown>, rendered = 'h1') {
+async function open(page: Page, markdown: string, pdfSettings: Record<string, unknown>, rendered = 'h1', binaryFiles?: Record<string, number[]>) {
   await page.addInitScript(stored => localStorage.setItem('mermark.pdfSettings', stored), JSON.stringify({ typographySource: 'legacy', header: HEADER, footer: FOOTER, ...pdfSettings }));
-  await setupTauriMocks(page, { initialFs: { '/docs/report.md': markdown }, openFilePath: '/docs/report.md' });
+  await setupTauriMocks(page, { initialFs: { '/docs/report.md': markdown }, openFilePath: '/docs/report.md', binaryFiles });
   await page.goto('/');
   await expect(page.locator(`.editor-pane.active .ProseMirror ${rendered}`)).toBeVisible();
   await page.getByRole('button', { name: 'PDF', exact: true }).click();
@@ -124,8 +124,13 @@ c=d
 
 test('printing sends the paginated layout to WebKit and the native document to Chromium', async ({ page, browserName }) => {
   await page.addInitScript(() => localStorage.setItem('mermark-settings', JSON.stringify({ documentStyle: 'ia-helvetica', ai: { hasSeenFirstRun: true } })));
-  const frame = await open(page, threePages.replace('Opening paragraph.', '###### Lead\n\nRuns on after the heading.'), { typographySource: 'current-editor' });
+  const markdown = threePages.replace('Opening paragraph.', '###### Lead\n\nRuns on after the heading.\n\n![Chart](chart.png)');
+  const frame = await open(page, markdown, { typographySource: 'current-editor' }, 'img[src^="blob:"]', {
+    '/docs/chart.png': [...Buffer.from(PIXEL, 'base64')],
+  });
   await expect.poll(() => marginTexts(frame)).toHaveLength(3);
+  const chart = frame.locator('img[alt="Chart"]');
+  await expect(chart).toHaveJSProperty('naturalWidth', 1);
   await page.evaluate(() => {
     const w = window as unknown as { printed?: { cmd: string; html: string; pageSize?: string }; __TAURI_INTERNALS__: { invoke: (cmd: string, args: Record<string, unknown>) => unknown } };
     const invoke = w.__TAURI_INTERNALS__.invoke;
@@ -158,6 +163,11 @@ test('printing sends the paginated layout to WebKit and the native document to C
   expect(printed.html).not.toContain('pagedjs-content');
   const sheet = await page.context().newPage();
   await sheet.setContent(printed.html);
+  // The separate print window cannot resolve the editor's blob URLs.
+  const printedChart = sheet.locator('img[alt="Chart"]');
+  await expect(printedChart).toHaveAttribute('src', `data:image/png;base64,${PIXEL}`);
+  await expect(printedChart).toHaveJSProperty('naturalWidth', 1);
+  await expect(chart).toHaveAttribute('src', /^blob:/);
   const styles = (scope: FrameLocator | Page) => scope.locator('.pagedjs_area *').evaluateAll(els => els.map(el => {
     const css = getComputedStyle(el);
     return [el.tagName, css.display, css.marginTop, css.marginBottom, css.fontSize].join(' ');
