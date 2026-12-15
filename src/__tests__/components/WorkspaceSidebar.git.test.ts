@@ -159,6 +159,22 @@ describe('Git bar in the workspace sidebar', () => {
     expect(select.element.value).toBe('dev');
   });
 
+  it('a second refusal in a row still puts the select back on the current branch', async () => {
+    await mountBar(true);
+    ws.dirtyPaths.value = new Set(['/one/a.md']);
+    invokeMock.mockClear();
+    const select = wrapper!.get<HTMLSelectElement>('.ws-git-branch');
+    await select.setValue('main');
+    await flushPromises();
+    expect(select.element.value).toBe('dev');
+    // Vue has nothing to re-render the second time (the bound value never
+    // changed), so the handler itself must reset the native select.
+    await select.setValue('main');
+    await flushPromises();
+    expect(callsOf('git_checkout_branch')).toHaveLength(0);
+    expect(select.element.value).toBe('dev');
+  });
+
   it('switching branches works once nothing is unsaved', async () => {
     await mountBar(true);
     ws.dirtyPaths.value = new Set();
