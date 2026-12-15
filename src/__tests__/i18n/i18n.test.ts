@@ -4,8 +4,11 @@ import en from '../../i18n/locales/en';
 import pl from '../../i18n/locales/pl';
 import zhCN from '../../i18n/locales/zh-CN';
 import ja from '../../i18n/locales/ja';
+import de from '../../i18n/locales/de';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
-const locales: Record<string, Translations> = { en, pl, 'zh-CN': zhCN, ja };
+const locales: Record<string, Translations> = { en, pl, 'zh-CN': zhCN, ja, de };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRecord = Record<string, any>;
@@ -76,4 +79,35 @@ describe('i18n translations', () => {
     const ratio = japaneseCount / keysToCheck.length;
     expect(ratio, `Only ${(ratio * 100).toFixed(0)}% of ja keys contain Japanese characters`).toBeGreaterThan(0.8);
   });
+});
+
+describe('Git bar translations', () => {
+  const rust = readFileSync(resolve(__dirname, '../../../src-tauri/src/git.rs'), 'utf8');
+  const codes = [...rust.matchAll(/GitError::(?:new|with)\(\s*"([a-z_]+)"/g)].map((m) => m[1]);
+  const outcomes = ['up_to_date', 'pulled', 'no_upstream', 'behind_dirty', 'behind_unsaved', 'pull_failed'];
+
+  it('finds the error codes the Rust backend can return', () => {
+    expect(new Set(codes).size).toBeGreaterThan(10);
+  });
+
+  for (const [name, tr] of Object.entries(locales)) {
+    it(`${name}: every backend error code has its own message`, () => {
+      const fallback = tr.gitErrorMessage('__unknown__');
+      for (const code of new Set(codes)) {
+        if (code === 'internal') continue;
+        expect(tr.gitErrorMessage(code), code).not.toBe(fallback);
+      }
+    });
+
+    it(`${name}: every sync outcome has its own message`, () => {
+      const messages = outcomes.map((o) => tr.gitSyncMessage(o));
+      expect(new Set(messages).size).toBe(outcomes.length);
+    });
+
+    it(`${name}: change kinds are described`, () => {
+      for (const code of ['M', 'A', 'D', 'R', 'C', 'T', 'U', '?']) {
+        expect(tr.gitChangeKind(code)).not.toBe(code);
+      }
+    });
+  }
 });
