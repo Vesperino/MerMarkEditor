@@ -32,8 +32,8 @@ modules:
     sources:
       - type: git
         url: https://github.com/Vesperino/MerMarkEditor.git
-        tag: v0.8.7
-        commit: ba63d662aee10466d145b0ffbd48de97e7101a48
+        tag: v0.8.8
+        commit: 69e4639dbd169e104b90a716bf1a98b4c5dabb19
       - cargo-sources.json
       - node-sources.json
       - type: archive

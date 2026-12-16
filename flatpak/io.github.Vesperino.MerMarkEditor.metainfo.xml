@@ -100,6 +100,17 @@
   </screenshots>
 
   <releases>
+    <release version="0.8.8" date="2026-12-16">
+      <url type="details">https://github.com/Vesperino/MerMarkEditor/releases/tag/v0.8.8</url>
+      <description>
+        <p>An optional Git bar that only acts when you click, plus fixes for Code and Preview and for printing.</p>
+        <ul>
+          <li>Turn on the Git bar in Settings to switch branches, sync, commit chosen files and push, always on your click</li>
+          <li>Code and Preview keep your place when you turn it on or off</li>
+          <li>Local images show up in the Print and PDF window on Linux</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.8.7" date="2026-11-27">
       <url type="details">https://github.com/Vesperino/MerMarkEditor/releases/tag/v0.8.7</url>
       <description>
