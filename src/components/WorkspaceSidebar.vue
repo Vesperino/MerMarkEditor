@@ -340,7 +340,7 @@ function runGitSync() {
   );
 }
 
-function onBranchChange(branch: string) {
+function onBranchChange(branch: string, select?: HTMLSelectElement) {
   const root = gitActiveRoot.value;
   if (!root || !branch || gitBusyRoots.has(root)) return;
   // Git cannot see what is only in the editor. Switching now would let the old
@@ -349,6 +349,10 @@ function onBranchChange(branch: string) {
   if (ws.dirtyPaths.value.size > 0) {
     gitMessage.value = t.value.gitBranchBlockedUnsaved;
     gitBranchChoice.value = gitState.value?.currentBranch ?? '';
+    // A second refusal in a row leaves `gitBranchChoice` unchanged, so Vue has
+    // nothing to re-render and the native select would keep the rejected
+    // branch. Put it back by hand.
+    if (select) select.value = gitBranchChoice.value;
     return;
   }
   return runGitAction(
@@ -1043,7 +1047,7 @@ onBeforeUnmount(() => {
         :value="gitBranchChoice"
         :disabled="gitBusy || gitState.operationInProgress"
         :aria-label="t.gitBranchLabel"
-        @change="onBranchChange(($event.target as HTMLSelectElement).value)"
+        @change="onBranchChange(($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)"
       >
         <option v-if="!gitState.branches.length" :value="gitState.currentBranch">{{ gitState.currentBranch }}</option>
         <option v-for="branch in gitState.branches" :key="branch" :value="branch">

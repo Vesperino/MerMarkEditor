@@ -542,8 +542,8 @@ const {
     // the file watcher is registered so external edits (e.g., AI) are
     // detected and trigger an editor reload.
     watchFile(filePath, content);
-    // Let the Git bar know a file just hit disk: it refreshes its local
-    // status (no network) and ticks the file by default in the commit dialog.
+    // Remember the file as saved in MerMark: the Git commit dialog ticks it
+    // by default. Nothing runs git here.
     workspace.notifyFileSaved(filePath);
   },
   onAnchorNotFound: (anchor: string) => {
