@@ -15,7 +15,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{mpsc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 
@@ -28,6 +28,10 @@ const MAX_OUTPUT_BYTES: u64 = 32 * 1024 * 1024;
 /// How many changed files are sent to the UI; `dirty` and commit validation use the full list.
 const MAX_CHANGES_SENT: usize = 500;
 const MAX_DETAIL_CHARS: usize = 2000;
+/// After SIGTERM git gets this long to remove its own lock files before the
+/// whole process group is killed.
+#[cfg(unix)]
+const TERM_GRACE: Duration = Duration::from_secs(2);
 
 // ============== Errors ==============
 
@@ -159,54 +163,262 @@ fn drain<R: Read + Send + 'static>(reader: Option<R>) -> mpsc::Receiver<Vec<u8>>
     rx
 }
 
-fn kill_process_tree(child: &mut std::process::Child) {
-    #[cfg(target_os = "windows")]
-    {
-        // git spawns helpers (ssh, git-remote-https); kill the whole tree.
-        let mut tk = Command::new("taskkill");
-        tk.args(["/PID", &child.id().to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        crate::ai::cli::hide_console_std(&mut tk);
-        let _ = tk.status();
+/// Windows: a job object holds git and everything it starts, however the
+/// processes are related (the MSYS `sh` of Git for Windows starts hooks in a
+/// way that `taskkill /T` does not follow).
+///
+/// The job has no limits and no "kill on close": after a normal exit the
+/// handle is just closed and whatever git left running (`maintenance --detach`,
+/// a credential helper) keeps running as before. Only `terminate` ends it, and
+/// only the timeout calls that.
+#[cfg(windows)]
+mod job {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use std::time::{Duration, Instant};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
+        QueryInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    };
+
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    extern "system" {
+        /// Resumes every thread of a process created with CREATE_SUSPENDED.
+        fn NtResumeProcess(process: *mut c_void) -> i32;
     }
-    #[cfg(unix)]
-    {
-        // `git_command` made the child a process group leader (pgid == pid):
-        // signal the whole group, not just git.
-        let pgid = child.id() as libc::pid_t;
-        // SAFETY: plain syscall with a pid we own; a negative pid targets the group.
-        unsafe {
-            libc::kill(-pgid, libc::SIGKILL);
+
+    pub struct Job(HANDLE);
+
+    // SAFETY: a job handle is just a kernel object handle; it may be used from any thread.
+    unsafe impl Send for Job {}
+
+    impl Job {
+        pub fn new() -> Option<Job> {
+            // SAFETY: no attributes, no name: a plain anonymous job object.
+            unsafe { CreateJobObjectW(None, None).ok().map(Job) }
+        }
+
+        pub fn assign(&self, child: &Child) -> bool {
+            // SAFETY: the process handle is owned by `child`, which outlives the call.
+            unsafe { AssignProcessToJobObject(self.0, HANDLE(child.as_raw_handle())).is_ok() }
+        }
+
+        pub fn terminate(&self) {
+            // SAFETY: valid job handle owned by `self`.
+            unsafe {
+                let _ = TerminateJobObject(self.0, 1);
+            }
+        }
+
+        fn active_processes(&self) -> Option<u32> {
+            let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: `info` is a properly sized buffer for this information class.
+            unsafe {
+                QueryInformationJobObject(
+                    Some(self.0),
+                    JobObjectBasicAccountingInformation,
+                    &mut info as *mut _ as *mut c_void,
+                    std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32,
+                    None,
+                )
+                .ok()?;
+            }
+            Some(info.ActiveProcesses)
+        }
+
+        /// Wait until the processes of a terminated job are really gone.
+        pub fn wait_until_empty(&self, limit: Duration) -> bool {
+            let until = Instant::now() + limit;
+            loop {
+                match self.active_processes() {
+                    Some(0) => return true,
+                    None => return false,
+                    Some(_) if Instant::now() >= until => return false,
+                    Some(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
         }
     }
-    let _ = child.kill();
-    let _ = child.wait();
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: closing our own handle, once.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    /// Let a process that was created suspended run (std does not hand out the
+    /// main thread handle yet). NTSTATUS: a negative value is a failure.
+    pub fn resume(child: &Child) -> bool {
+        // SAFETY: the process handle is owned by `child`, which outlives the call.
+        unsafe { NtResumeProcess(child.as_raw_handle()) >= 0 }
+    }
 }
 
-/// Run git and return its output whatever the exit status; only a spawn
-/// failure or a timeout is an `Err`.
-fn run_git_raw(cwd: &Path, args: &[&str], timeout: Duration) -> GitResult<GitOutput> {
-    let mut child = git_command(cwd, args).spawn().map_err(|e| {
+/// A running git and, on Windows, the job object that holds everything it starts.
+struct GitProcess {
+    child: std::process::Child,
+    #[cfg(windows)]
+    job: Option<job::Job>,
+}
+
+fn spawn_git(cwd: &Path, args: &[&str]) -> GitResult<GitProcess> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut cmd = git_command(cwd, args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_SUSPENDED: u32 = 0x0000_0004;
+        // Suspended, so the job object holds git before it can start anything
+        // (`git.exe` in `cmd\` only launches the real git and would win the race).
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
+    }
+    let child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             GitError::new("git_not_found")
         } else {
             GitError::with("git_spawn_failed", e.to_string())
         }
     })?;
-    let out_rx = drain(child.stdout.take());
-    let err_rx = drain(child.stderr.take());
+    #[cfg(windows)]
+    {
+        let mut proc = GitProcess { child, job: None };
+        // Without a job (assignment refused) the timeout still falls back to taskkill.
+        proc.job = job::Job::new().filter(|j| j.assign(&proc.child));
+        if !job::resume(&proc.child) {
+            let _ = proc.child.kill();
+            let _ = proc.child.wait();
+            return Err(GitError::new("git_spawn_failed"));
+        }
+        Ok(proc)
+    }
+    #[cfg(not(windows))]
+    Ok(GitProcess { child })
+}
+
+/// Stop git and everything it started, and return only when they are gone.
+///
+/// Unix: SIGTERM first, so git removes its own lock files (`index.lock`) in its
+/// signal handler; whatever is still alive after `TERM_GRACE` gets SIGKILL.
+/// Windows has no such signal: the job object ends everything at once, and the
+/// caller removes the lock file itself (see `IndexLockWatch`).
+fn stop_git(proc: &mut GitProcess) {
+    #[cfg(unix)]
+    {
+        // `git_command` made the child a process group leader (pgid == pid):
+        // signal the whole group, not just git.
+        let pgid = proc.child.id() as libc::pid_t;
+        // SAFETY: plain syscalls with a pid we own; a negative pid targets the group.
+        unsafe {
+            libc::kill(-pgid, libc::SIGTERM);
+        }
+        let until = Instant::now() + TERM_GRACE;
+        while Instant::now() < until && !matches!(proc.child.try_wait(), Ok(Some(_))) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // SAFETY: as above; signal 0 only asks whether the group still has members.
+        unsafe {
+            if libc::kill(-pgid, 0) == 0 {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(job) = &proc.job {
+            job.terminate();
+        }
+        // Belt and braces for the case without a job object: kill the tree.
+        let mut tk = Command::new("taskkill");
+        tk.args(["/PID", &proc.child.id().to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        crate::ai::cli::hide_console_std(&mut tk);
+        let _ = tk.status();
+    }
+    let _ = proc.child.kill();
+    let _ = proc.child.wait();
+    #[cfg(windows)]
+    if let Some(job) = &proc.job {
+        job.wait_until_empty(Duration::from_secs(5));
+    }
+}
+
+/// Remembers whether `index.lock` was there before a command that takes it
+/// (add, commit, switch, pull) started, so that after a timeout we remove it
+/// only when it is certainly the stopped command's own.
+struct IndexLockWatch {
+    lock: PathBuf,
+    existed_before: bool,
+    started: SystemTime,
+}
+
+impl IndexLockWatch {
+    /// `git_dir` is the directory that holds the index (`--absolute-git-dir`,
+    /// which is the per-worktree one in a linked worktree).
+    fn new(git_dir: &Path) -> Self {
+        let lock = git_dir.join("index.lock");
+        // Anything but a clear "not there" counts as "was there".
+        let existed_before = !matches!(
+            std::fs::symlink_metadata(&lock),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+        Self { lock, existed_before, started: SystemTime::now() }
+    }
+
+    /// Call after the stopped command and its processes are gone. Removes the
+    /// lock only if it did not exist before the command started, exists now, and
+    /// was last written during the command, not after we began to stop it (then
+    /// someone else took it). A lock that was there before is never touched.
+    fn release_if_ours(&self, stop_started: SystemTime) -> bool {
+        if self.existed_before {
+            return false;
+        }
+        let Ok(modified) = std::fs::metadata(&self.lock).and_then(|m| m.modified()) else {
+            return false;
+        };
+        // File times are coarse: allow a little slack on both sides.
+        let before_start = self.started.duration_since(modified).map_or(false, |d| d > Duration::from_secs(2));
+        let after_stop = modified.duration_since(stop_started).map_or(false, |d| d > Duration::from_secs(1));
+        if before_start || after_stop {
+            return false;
+        }
+        std::fs::remove_file(&self.lock).is_ok()
+    }
+}
+
+/// Run git and return its output whatever the exit status; only a spawn
+/// failure or a timeout is an `Err`.
+fn run_git_raw(cwd: &Path, args: &[&str], timeout: Duration) -> GitResult<GitOutput> {
+    run_git_raw_watched(cwd, args, timeout, None)
+}
+
+/// `run_git_raw` for a command that takes `index.lock`: when it times out, the
+/// processes are stopped and a lock that the command left behind is removed.
+fn run_git_raw_watched(cwd: &Path, args: &[&str], timeout: Duration, watch: Option<&IndexLockWatch>) -> GitResult<GitOutput> {
+    let mut proc = spawn_git(cwd, args)?;
+    let out_rx = drain(proc.child.stdout.take());
+    let err_rx = drain(proc.child.stderr.take());
 
     let deadline = Instant::now() + timeout;
     let status = loop {
-        match child.try_wait() {
+        match proc.child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(e) => return Err(GitError::with("git_spawn_failed", e.to_string())),
         }
         if Instant::now() >= deadline {
-            kill_process_tree(&mut child);
+            let stop_started = SystemTime::now();
+            stop_git(&mut proc);
+            if let Some(watch) = watch {
+                watch.release_if_ours(stop_started);
+            }
             return Err(GitError::new("timeout"));
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -224,7 +436,15 @@ fn run_git_raw(cwd: &Path, args: &[&str], timeout: Duration) -> GitResult<GitOut
 
 /// Run git and require exit status 0; a failure carries git's own message.
 fn run_git(cwd: &Path, args: &[&str], timeout: Duration) -> GitResult<String> {
-    let out = run_git_raw(cwd, args, timeout)?;
+    require_success(run_git_raw(cwd, args, timeout)?)
+}
+
+/// `run_git` for a command that takes `index.lock` (see `run_git_raw_watched`).
+fn run_git_watched(cwd: &Path, args: &[&str], timeout: Duration, watch: &IndexLockWatch) -> GitResult<String> {
+    require_success(run_git_raw_watched(cwd, args, timeout, Some(watch))?)
+}
+
+fn require_success(out: GitOutput) -> GitResult<String> {
     if out.success {
         return Ok(out.stdout);
     }
@@ -380,6 +600,12 @@ fn repo_info(cwd: &Path) -> GitResult<Option<RepoInfo>> {
     }
 }
 
+/// A watch on the index lock of the repository that holds `cwd`.
+fn index_lock_watch(cwd: &Path) -> GitResult<IndexLockWatch> {
+    let info = repo_info(cwd)?.ok_or_else(|| GitError::new("not_a_repo"))?;
+    Ok(IndexLockWatch::new(&info.git_dir))
+}
+
 fn operation_in_progress(git_dir: &Path) -> bool {
     ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "BISECT_LOG"]
         .iter()
@@ -509,7 +735,8 @@ fn checkout_impl(path: &str, branch: &str) -> GitResult<GitContext> {
         return Err(GitError::new("operation_in_progress"));
     }
     let name = validate_branch(branch, &ctx.branches)?;
-    run_git(&cwd, &["switch", "--end-of-options", &name], LOCAL_TIMEOUT)?;
+    let watch = index_lock_watch(&cwd)?;
+    run_git_watched(&cwd, &["switch", "--end-of-options", &name], LOCAL_TIMEOUT, &watch)?;
     require_context(&cwd)
 }
 
@@ -531,7 +758,8 @@ fn sync_impl(path: &str, allow_pull: bool) -> GitResult<GitSyncResult> {
     } else if !allow_pull {
         ("behind_unsaved", None)
     } else {
-        match run_git(&cwd, &["pull", "--ff-only", "--no-rebase"], NETWORK_TIMEOUT) {
+        let watch = index_lock_watch(&cwd)?;
+        match run_git_watched(&cwd, &["pull", "--ff-only", "--no-rebase"], NETWORK_TIMEOUT, &watch) {
             Ok(_) => ("pulled", None),
             Err(e) if e.code == "timeout" => return Err(e),
             Err(e) => ("pull_failed", e.detail),
@@ -541,6 +769,11 @@ fn sync_impl(path: &str, allow_pull: bool) -> GitResult<GitSyncResult> {
 }
 
 fn commit_impl(path: &str, message: &str, files: &[String]) -> GitResult<GitContext> {
+    commit_with_timeout(path, message, files, COMMIT_TIMEOUT)
+}
+
+/// `commit_impl` with the time limit of the commit step itself (hooks run in it).
+fn commit_with_timeout(path: &str, message: &str, files: &[String], commit_timeout: Duration) -> GitResult<GitContext> {
     let cwd = resolve_workspace_dir(path)?;
     let msg = message.trim();
     if msg.is_empty() {
@@ -562,7 +795,7 @@ fn commit_impl(path: &str, message: &str, files: &[String]) -> GitResult<GitCont
 
     let mut add_args: Vec<&str> = vec!["--literal-pathspecs", "add", "--"];
     add_args.extend(chosen.iter().map(|c| c.path.as_str()));
-    run_git(&cwd, &add_args, LOCAL_TIMEOUT)?;
+    run_git_watched(&cwd, &add_args, LOCAL_TIMEOUT, &IndexLockWatch::new(&info.git_dir))?;
 
     // A rename also removes the old path from the commit.
     let mut specs: Vec<&str> = Vec::new();
@@ -582,7 +815,7 @@ fn commit_impl(path: &str, message: &str, files: &[String]) -> GitResult<GitCont
     // `--only` commits just these paths, even when other files are already staged.
     let mut commit_args: Vec<&str> = vec!["--literal-pathspecs", "commit", "-m", msg, "--only", "--"];
     commit_args.extend(specs.iter().copied());
-    run_git(&cwd, &commit_args, COMMIT_TIMEOUT)?;
+    run_git_watched(&cwd, &commit_args, commit_timeout, &IndexLockWatch::new(&info.git_dir))?;
     require_context(&cwd)
 }
 
@@ -1118,6 +1351,121 @@ mod real_git_tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert!(!alive(pid), "the grandchild process {pid} survived the timeout");
+    }
+
+    fn install_slow_pre_commit_hook(work: &Path, seconds: &str) {
+        let hook = work.join(".git").join("hooks").join("pre-commit");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, format!("#!/bin/sh\nsleep {seconds}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    /// A commit that hits the time limit inside a slow hook must not leave
+    /// `index.lock` behind: the next commit (also one from a terminal) has to work.
+    #[test]
+    fn a_commit_that_times_out_in_a_slow_hook_leaves_the_repository_usable() {
+        let Some(f) = fixture("hook-timeout") else { return };
+        install_slow_pre_commit_hook(&f.work, "40");
+        fs::write(f.work.join("a.md"), "changed\n").unwrap();
+        let r = commit_with_timeout(&f.work_str, "slow", &["a.md".to_string()], Duration::from_secs(3));
+        assert_eq!(r.unwrap_err().code, "timeout");
+        let lock = f.work.join(".git").join("index.lock");
+        assert!(!lock.exists(), "index.lock was left behind by the stopped commit");
+
+        fs::remove_file(f.work.join(".git").join("hooks").join("pre-commit")).unwrap();
+        commit_impl(&f.work_str, "second", &["a.md".to_string()]).unwrap();
+        assert_eq!(last_subject(&f.work), "second");
+    }
+
+    #[cfg(windows)]
+    fn sleep_processes_with(needle: &str) -> usize {
+        let script = format!(
+            "(Get-CimInstance Win32_Process -Filter \"Name='sleep.exe'\" | Where-Object {{ $_.CommandLine -like '*{needle}*' }} | Measure-Object).Count"
+        );
+        let out = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0)
+    }
+
+    /// Windows: `sh` of Git for Windows starts `sleep` through MSYS, so the
+    /// grandchild is not in the process tree that `taskkill /T` walks.
+    #[cfg(windows)]
+    #[test]
+    fn a_timeout_leaves_no_msys_grandchild_running_on_windows() {
+        let Some(f) = fixture("timeout-msys") else { return };
+        let cwd = fs::canonicalize(&f.work).unwrap();
+        let needle = "47.31";
+        let seen = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1800));
+            sleep_processes_with("47.31")
+        });
+        let alias = format!("alias.slow=!sleep {needle}; true");
+        let r = run_git_raw(&cwd, &["-c", &alias, "slow"], Duration::from_secs(3));
+        assert_eq!(r.err().map(|e| e.code), Some("timeout"));
+        assert!(seen.join().unwrap() >= 1, "the test did not start its sleep process");
+        let mut left = sleep_processes_with(needle);
+        for _ in 0..40 {
+            if left == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+            left = sleep_processes_with(needle);
+        }
+        assert_eq!(left, 0, "{left} sleep process(es) started by git survived the timeout");
+    }
+
+    /// A lock that was already there when the command started belongs to someone
+    /// else (an IDE, a terminal): a timeout must never remove it.
+    #[test]
+    fn an_index_lock_that_existed_before_is_never_removed() {
+        let Some(f) = fixture("lock-before") else { return };
+        let cwd = fs::canonicalize(&f.work).unwrap();
+        let git_dir = cwd.join(".git");
+        let lock = git_dir.join("index.lock");
+        fs::write(&lock, "").unwrap();
+        let watch = IndexLockWatch::new(&git_dir);
+        let r = run_git_raw_watched(&cwd, &["-c", "alias.slow=!sleep 30", "slow"], Duration::from_millis(700), Some(&watch));
+        assert_eq!(r.err().map(|e| e.code), Some("timeout"));
+        assert!(lock.exists(), "a lock that existed before the command was removed");
+        assert!(!watch.release_if_ours(SystemTime::now()));
+        assert!(lock.exists());
+    }
+
+    #[test]
+    fn a_lock_created_during_the_command_is_removed_but_not_one_taken_after_the_stop() {
+        let Some(f) = fixture("lock-during") else { return };
+        let git_dir = fs::canonicalize(&f.work).unwrap().join(".git");
+        let lock = git_dir.join("index.lock");
+
+        let watch = IndexLockWatch::new(&git_dir);
+        fs::write(&lock, "").unwrap();
+        assert!(watch.release_if_ours(SystemTime::now()));
+        assert!(!lock.exists());
+        assert!(!watch.release_if_ours(SystemTime::now()), "nothing to remove");
+
+        // Written long after the stop began: another process took it, so it stays.
+        let watch = IndexLockWatch::new(&git_dir);
+        fs::write(&lock, "").unwrap();
+        let stop_long_ago = SystemTime::now() - Duration::from_secs(3600);
+        assert!(!watch.release_if_ours(stop_long_ago));
+        assert!(lock.exists());
+    }
+
+    /// Windows: after a normal exit the job object is closed, but what git left
+    /// running (maintenance --detach, a credential helper) must keep running.
+    #[cfg(windows)]
+    #[test]
+    fn a_normal_exit_does_not_kill_what_git_left_running_on_windows() {
+        let Some(f) = fixture("normal-exit") else { return };
+        let cwd = fs::canonicalize(&f.work).unwrap();
+        let alias = "alias.bg=!sleep 23.71 >/dev/null 2>&1 & echo started";
+        let out = run_git_raw(&cwd, &["-c", alias, "bg"], Duration::from_secs(20)).unwrap();
+        assert!(out.success, "{}", out.stderr);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(sleep_processes_with("23.71"), 1, "the background process must outlive the normal exit");
     }
 
     #[test]
