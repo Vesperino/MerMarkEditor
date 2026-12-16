@@ -10,7 +10,7 @@ Thanks to @tobiasgrossmann, @zkendall, @Arcac07, and @GG-O-BP for their contribu
 
 ## Features
 
-- Work with Git from the workspace sidebar with no background activity: turn on the Git bar in Settings → General (off by default) to switch branches, update only when you click Sync, choose which files to Commit, and confirm before every Push (#188)
+- Work with Git from the workspace sidebar, where nothing is fetched, pulled, committed or pushed until you click: turn on the Git bar in Settings → General (off by default) to switch branches, update only when you click Sync, choose which files to Commit, and confirm before every Push (#188)
 
 ## Bug fixes
 
