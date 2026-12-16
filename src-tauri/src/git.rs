@@ -1390,6 +1390,22 @@ mod real_git_tests {
         String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(0)
     }
 
+    /// A sleep duration no other run of the tests (or anything else) uses, so
+    /// back-to-back runs do not count each other's leftover `sleep.exe`.
+    #[cfg(windows)]
+    fn unique_sleep_seconds(base: u32) -> String {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
+        format!("{base}.{:06}", (n / 1000) % 1_000_000)
+    }
+
+    #[cfg(windows)]
+    fn kill_sleep_processes_with(needle: &str) {
+        let script = format!(
+            "Get-CimInstance Win32_Process -Filter \"Name='sleep.exe'\" | Where-Object {{ $_.CommandLine -like '*{needle}*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}"
+        );
+        let _ = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).output();
+    }
+
     /// Windows: `sh` of Git for Windows starts `sleep` through MSYS, so the
     /// grandchild is not in the process tree that `taskkill /T` walks.
     #[cfg(windows)]
@@ -1397,23 +1413,25 @@ mod real_git_tests {
     fn a_timeout_leaves_no_msys_grandchild_running_on_windows() {
         let Some(f) = fixture("timeout-msys") else { return };
         let cwd = fs::canonicalize(&f.work).unwrap();
-        let needle = "47.31";
+        let needle = unique_sleep_seconds(47);
+        let watched = needle.clone();
         let seen = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(1800));
-            sleep_processes_with("47.31")
+            sleep_processes_with(&watched)
         });
         let alias = format!("alias.slow=!sleep {needle}; true");
         let r = run_git_raw(&cwd, &["-c", &alias, "slow"], Duration::from_secs(3));
         assert_eq!(r.err().map(|e| e.code), Some("timeout"));
         assert!(seen.join().unwrap() >= 1, "the test did not start its sleep process");
-        let mut left = sleep_processes_with(needle);
+        let mut left = sleep_processes_with(&needle);
         for _ in 0..40 {
             if left == 0 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(250));
-            left = sleep_processes_with(needle);
+            left = sleep_processes_with(&needle);
         }
+        kill_sleep_processes_with(&needle);
         assert_eq!(left, 0, "{left} sleep process(es) started by git survived the timeout");
     }
 
@@ -1461,11 +1479,14 @@ mod real_git_tests {
     fn a_normal_exit_does_not_kill_what_git_left_running_on_windows() {
         let Some(f) = fixture("normal-exit") else { return };
         let cwd = fs::canonicalize(&f.work).unwrap();
-        let alias = "alias.bg=!sleep 23.71 >/dev/null 2>&1 & echo started";
-        let out = run_git_raw(&cwd, &["-c", alias, "bg"], Duration::from_secs(20)).unwrap();
+        let needle = unique_sleep_seconds(23);
+        let alias = format!("alias.bg=!sleep {needle} >/dev/null 2>&1 & echo started");
+        let out = run_git_raw(&cwd, &["-c", &alias, "bg"], Duration::from_secs(20)).unwrap();
         assert!(out.success, "{}", out.stderr);
         std::thread::sleep(Duration::from_millis(1500));
-        assert_eq!(sleep_processes_with("23.71"), 1, "the background process must outlive the normal exit");
+        let alive = sleep_processes_with(&needle);
+        kill_sleep_processes_with(&needle);
+        assert_eq!(alive, 1, "the background process must outlive the normal exit");
     }
 
     #[test]
