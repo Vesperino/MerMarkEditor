@@ -128,7 +128,7 @@ fn git_command(cwd: &Path, args: &[&str]) -> Command {
         cmd.env_remove(var);
     }
     // Own process group, so a timeout can stop git together with the ssh,
-    // git-remote-https and hook processes it started (see `kill_process_tree`).
+    // git-remote-https and hook processes it started (see `stop_git`).
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     // No flashing console window on Windows (same helper the AI CLI uses).
@@ -171,6 +171,13 @@ fn drain<R: Read + Send + 'static>(reader: Option<R>) -> mpsc::Receiver<Vec<u8>>
 /// handle is just closed and whatever git left running (`maintenance --detach`,
 /// a credential helper) keeps running as before. Only `terminate` ends it, and
 /// only the timeout calls that.
+///
+/// git is started normally and assigned to the job right after the spawn.
+/// `cmd\git.exe` of Git for Windows is a small wrapper that starts the real
+/// git; if it ever did so before the assignment, that child would be outside the
+/// job. Children of a process in a job join the job, so the window is only the
+/// time between `CreateProcess` and the assignment. Should that race be lost, or
+/// the assignment be refused, the timeout still runs `taskkill /T`.
 #[cfg(windows)]
 mod job {
     use std::ffi::c_void;
@@ -182,12 +189,6 @@ mod job {
         AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
         QueryInformationJobObject, TerminateJobObject, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
     };
-
-    #[link(name = "ntdll", kind = "raw-dylib")]
-    extern "system" {
-        /// Resumes every thread of a process created with CREATE_SUSPENDED.
-        fn NtResumeProcess(process: *mut c_void) -> i32;
-    }
 
     pub struct Job(HANDLE);
 
@@ -250,13 +251,6 @@ mod job {
             }
         }
     }
-
-    /// Let a process that was created suspended run (std does not hand out the
-    /// main thread handle yet). NTSTATUS: a negative value is a failure.
-    pub fn resume(child: &Child) -> bool {
-        // SAFETY: the process handle is owned by `child`, which outlives the call.
-        unsafe { NtResumeProcess(child.as_raw_handle()) >= 0 }
-    }
 }
 
 /// A running git and, on Windows, the job object that holds everything it starts.
@@ -267,17 +261,12 @@ struct GitProcess {
 }
 
 fn spawn_git(cwd: &Path, args: &[&str]) -> GitResult<GitProcess> {
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut cmd = git_command(cwd, args);
+    let cmd = &mut git_command(cwd, args);
+    // Created before the spawn so that nothing but the assignment is left to do
+    // once git runs. No job (creation or assignment refused) is not an error:
+    // git runs as before and the timeout falls back to `taskkill /T`.
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_SUSPENDED: u32 = 0x0000_0004;
-        // Suspended, so the job object holds git before it can start anything
-        // (`git.exe` in `cmd\` only launches the real git and would win the race).
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
-    }
+    let job = job::Job::new();
     let child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             GitError::new("git_not_found")
@@ -287,15 +276,8 @@ fn spawn_git(cwd: &Path, args: &[&str]) -> GitResult<GitProcess> {
     })?;
     #[cfg(windows)]
     {
-        let mut proc = GitProcess { child, job: None };
-        // Without a job (assignment refused) the timeout still falls back to taskkill.
-        proc.job = job::Job::new().filter(|j| j.assign(&proc.child));
-        if !job::resume(&proc.child) {
-            let _ = proc.child.kill();
-            let _ = proc.child.wait();
-            return Err(GitError::new("git_spawn_failed"));
-        }
-        Ok(proc)
+        let job = job.filter(|j| j.assign(&child));
+        Ok(GitProcess { child, job })
     }
     #[cfg(not(windows))]
     Ok(GitProcess { child })
@@ -307,7 +289,10 @@ fn spawn_git(cwd: &Path, args: &[&str]) -> GitResult<GitProcess> {
 /// signal handler; whatever is still alive after `TERM_GRACE` gets SIGKILL.
 /// Windows has no such signal: the job object ends everything at once, and the
 /// caller removes the lock file itself (see `IndexLockWatch`).
-fn stop_git(proc: &mut GitProcess) {
+///
+/// Returns `false` only when processes of the Windows job are still alive after
+/// the wait; the caller must then leave the lock file alone.
+fn stop_git(proc: &mut GitProcess) -> bool {
     #[cfg(unix)]
     {
         // `git_command` made the child a process group leader (pgid == pid):
@@ -346,8 +331,9 @@ fn stop_git(proc: &mut GitProcess) {
     let _ = proc.child.wait();
     #[cfg(windows)]
     if let Some(job) = &proc.job {
-        job.wait_until_empty(Duration::from_secs(5));
+        return job.wait_until_empty(Duration::from_secs(5));
     }
+    true
 }
 
 /// Remembers whether `index.lock` was there before a command that takes it
@@ -415,8 +401,8 @@ fn run_git_raw_watched(cwd: &Path, args: &[&str], timeout: Duration, watch: Opti
         }
         if Instant::now() >= deadline {
             let stop_started = SystemTime::now();
-            stop_git(&mut proc);
-            if let Some(watch) = watch {
+            let gone = stop_git(&mut proc);
+            if let (true, Some(watch)) = (gone, watch) {
                 watch.release_if_ours(stop_started);
             }
             return Err(GitError::new("timeout"));
@@ -1354,9 +1340,13 @@ mod real_git_tests {
     }
 
     fn install_slow_pre_commit_hook(work: &Path, seconds: &str) {
+        install_pre_commit_hook(work, &format!("sleep {seconds}"));
+    }
+
+    fn install_pre_commit_hook(work: &Path, body: &str) {
         let hook = work.join(".git").join("hooks").join("pre-commit");
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        fs::write(&hook, format!("#!/bin/sh\nsleep {seconds}\n")).unwrap();
+        fs::write(&hook, format!("#!/bin/sh\n{body}\n")).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1375,6 +1365,42 @@ mod real_git_tests {
         assert_eq!(r.unwrap_err().code, "timeout");
         let lock = f.work.join(".git").join("index.lock");
         assert!(!lock.exists(), "index.lock was left behind by the stopped commit");
+
+        fs::remove_file(f.work.join(".git").join("hooks").join("pre-commit")).unwrap();
+        commit_impl(&f.work_str, "second", &["a.md".to_string()]).unwrap();
+        assert_eq!(last_subject(&f.work), "second");
+    }
+
+    /// Unix: a hook that ignores SIGTERM (`trap '' TERM`, inherited by its
+    /// `sleep`) survives the polite stop; after the grace period the group must
+    /// get SIGKILL, so nothing is left running and the lock is gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_hook_that_ignores_sigterm_is_killed_after_the_grace_period() {
+        fn alive(pid: &str) -> bool {
+            let out = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+            let stat = String::from_utf8_lossy(&out.stdout);
+            let stat = stat.trim();
+            !stat.is_empty() && !stat.starts_with('Z')
+        }
+        let Some(f) = fixture("hook-ignores-term") else { return };
+        let pids = f.work.join("hook-pids.txt");
+        install_pre_commit_hook(
+            &f.work,
+            &format!("trap '' TERM\necho $$ > '{p}'\nsleep 40 &\necho $! >> '{p}'\nwait", p = pids.display()),
+        );
+        fs::write(f.work.join("a.md"), "changed\n").unwrap();
+        let started = Instant::now();
+        let r = commit_with_timeout(&f.work_str, "slow", &["a.md".to_string()], Duration::from_secs(3));
+        assert_eq!(r.unwrap_err().code, "timeout");
+        assert!(started.elapsed() < Duration::from_secs(15), "the stop took too long: {:?}", started.elapsed());
+        assert!(!f.work.join(".git").join("index.lock").exists(), "index.lock was left behind");
+        let written = fs::read_to_string(&pids).expect("the hook did not run");
+        let ids: Vec<&str> = written.split_whitespace().collect();
+        assert_eq!(ids.len(), 2, "hook pids: {written:?}");
+        for id in &ids {
+            assert!(!alive(id), "process {id} of the hook survived the stop");
+        }
 
         fs::remove_file(f.work.join(".git").join("hooks").join("pre-commit")).unwrap();
         commit_impl(&f.work_str, "second", &["a.md".to_string()]).unwrap();
@@ -1415,12 +1441,27 @@ mod real_git_tests {
         let cwd = fs::canonicalize(&f.work).unwrap();
         let needle = unique_sleep_seconds(47);
         let watched = needle.clone();
+        // Looks every ~250 ms until it sees the sleep or git has been stopped, so
+        // a slow machine (the query itself takes long under load) cannot make it
+        // look too late.
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_looking = finished.clone();
         let seen = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(1800));
-            sleep_processes_with(&watched)
+            std::thread::sleep(Duration::from_millis(500));
+            loop {
+                let n = sleep_processes_with(&watched);
+                if n >= 1 {
+                    return n;
+                }
+                if stop_looking.load(std::sync::atomic::Ordering::SeqCst) {
+                    return 0;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
         });
         let alias = format!("alias.slow=!sleep {needle}; true");
         let r = run_git_raw(&cwd, &["-c", &alias, "slow"], Duration::from_secs(3));
+        finished.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(r.err().map(|e| e.code), Some("timeout"));
         assert!(seen.join().unwrap() >= 1, "the test did not start its sleep process");
         let mut left = sleep_processes_with(&needle);
