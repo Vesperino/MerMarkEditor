@@ -1497,6 +1497,10 @@ const outlineAvailable = computed(() => {
 });
 const outlineActive = computed(() => outlineAvailable.value && showOutline.value);
 const showTocPanel = computed(() => outlineActive.value && outlineStyle.value === 'panel');
+// The side panel is rendered before or after the document so Tab order matches
+// what is on screen (the chosen side is a DOM position, not just a CSS one).
+const showTocPanelLeft = computed(() => showTocPanel.value && settings.value.outlinePanelSide !== 'right');
+const showTocPanelRight = computed(() => showTocPanel.value && settings.value.outlinePanelSide === 'right');
 const showHoverOutline = computed(() => outlineActive.value && outlineStyle.value === 'hover');
 watch(outlineStyle, () => { showOutline.value = true; });
 
@@ -2317,7 +2321,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
         />
         <div class="large-editor-body">
           <TableOfContents
-            v-if="showTocPanel"
+            v-if="showTocPanelLeft"
             :markdown="activeTab?.pendingMarkdown ?? ''"
             @markdown-heading-click="(offset: number) => lazyMarkdownEditorRef?.scrollToMarkdownOffset(offset)"
             @close="showOutline = false"
@@ -2331,6 +2335,12 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
             @editor-focus="(editor: TiptapEditor) => (editorInstance = editor)"
             @link-click="handleLinkClick"
           />
+          <TableOfContents
+            v-if="showTocPanelRight"
+            :markdown="activeTab?.pendingMarkdown ?? ''"
+            @markdown-heading-click="(offset: number) => lazyMarkdownEditorRef?.scrollToMarkdownOffset(offset)"
+            @close="showOutline = false"
+          />
         </div>
       </div>
 
@@ -2342,7 +2352,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
       >
         <!-- Table of Contents Panel -->
         <TableOfContents
-          v-if="showTocPanel"
+          v-if="showTocPanelLeft"
           @close="showOutline = false"
         />
 
@@ -2366,6 +2376,12 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
           ref="marpLivePreviewRef"
           class="marp-live-pane"
           :markdown="marpLiveMarkdown"
+        />
+
+        <!-- Right-hand panel comes last in the DOM so Tab follows the screen order -->
+        <TableOfContents
+          v-if="showTocPanelRight"
+          @close="showOutline = false"
         />
       </div>
 
