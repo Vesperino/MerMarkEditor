@@ -1497,10 +1497,10 @@ const outlineAvailable = computed(() => {
 });
 const outlineActive = computed(() => outlineAvailable.value && showOutline.value);
 const showTocPanel = computed(() => outlineActive.value && outlineStyle.value === 'panel');
-// The side panel is rendered before or after the document so Tab order matches
-// what is on screen (the chosen side is a DOM position, not just a CSS one).
-const showTocPanelLeft = computed(() => showTocPanel.value && settings.value.outlinePanelSide !== 'right');
-const showTocPanelRight = computed(() => showTocPanel.value && settings.value.outlinePanelSide === 'right');
+// The side panel sits in a slot before or after the document so Tab order matches
+// what is on screen. It is one instance teleported between two fixed slots, so
+// changing sides moves neither the document nor the panel's own state.
+const tocPanelTarget = computed(() => (settings.value.outlinePanelSide === 'right' ? '#toc-slot-right' : '#toc-slot-left'));
 const showHoverOutline = computed(() => outlineActive.value && outlineStyle.value === 'hover');
 watch(outlineStyle, () => { showOutline.value = true; });
 
@@ -2320,12 +2320,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
           @close-tab="handleCloseTabRequest(activePaneId, $event)"
         />
         <div class="large-editor-body">
-          <TableOfContents
-            v-if="showTocPanelLeft"
-            :markdown="activeTab?.pendingMarkdown ?? ''"
-            @markdown-heading-click="(offset: number) => lazyMarkdownEditorRef?.scrollToMarkdownOffset(offset)"
-            @close="showOutline = false"
-          />
+          <div id="toc-slot-left" class="toc-slot" />
           <LazyMarkdownPreview
             ref="lazyMarkdownEditorRef"
             :markdown="activeTab?.pendingMarkdown ?? ''"
@@ -2335,12 +2330,14 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
             @editor-focus="(editor: TiptapEditor) => (editorInstance = editor)"
             @link-click="handleLinkClick"
           />
-          <TableOfContents
-            v-if="showTocPanelRight"
-            :markdown="activeTab?.pendingMarkdown ?? ''"
-            @markdown-heading-click="(offset: number) => lazyMarkdownEditorRef?.scrollToMarkdownOffset(offset)"
-            @close="showOutline = false"
-          />
+          <div id="toc-slot-right" class="toc-slot" />
+          <Teleport v-if="showTocPanel" defer :to="tocPanelTarget">
+            <TableOfContents
+              :markdown="activeTab?.pendingMarkdown ?? ''"
+              @markdown-heading-click="(offset: number) => lazyMarkdownEditorRef?.scrollToMarkdownOffset(offset)"
+              @close="showOutline = false"
+            />
+          </Teleport>
         </div>
       </div>
 
@@ -2350,11 +2347,8 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
         class="editor-area"
         :class="{ 'is-marp': isMarp, 'with-marp-preview': marpPreviewVisible }"
       >
-        <!-- Table of Contents Panel -->
-        <TableOfContents
-          v-if="showTocPanelLeft"
-          @close="showOutline = false"
-        />
+        <!-- Table of Contents Panel (teleported into this slot or the right-hand one) -->
+        <div id="toc-slot-left" class="toc-slot" />
 
         <!-- Split Container with Editor Panes -->
         <SplitContainer
@@ -2378,11 +2372,11 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
           :markdown="marpLiveMarkdown"
         />
 
-        <!-- Right-hand panel comes last in the DOM so Tab follows the screen order -->
-        <TableOfContents
-          v-if="showTocPanelRight"
-          @close="showOutline = false"
-        />
+        <!-- The right-hand slot comes last in the DOM so Tab follows the screen order -->
+        <div id="toc-slot-right" class="toc-slot" />
+        <Teleport v-if="showTocPanel" defer :to="tocPanelTarget">
+          <TableOfContents @close="showOutline = false" />
+        </Teleport>
       </div>
 
       <!-- Code View -->
@@ -2692,6 +2686,11 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
   flex: 1;
   overflow: hidden;
   min-height: 0;
+}
+
+/* Fixed anchors for the table of contents panel; they take no space of their own. */
+.toc-slot {
+  display: contents;
 }
 
 /* Marp live preview: editor (left) + rendered slides (right), each ~half. */

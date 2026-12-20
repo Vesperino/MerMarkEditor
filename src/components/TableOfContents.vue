@@ -167,6 +167,16 @@ const onTocScroll = () => {
   tocScrollTop.value = tocContentRef.value?.scrollTop ?? 0;
 };
 
+// Changing the side moves this panel to the other slot, and a moved list forgets its
+// scroll position: remember it before the move and put it back afterwards.
+let scrollBeforeSideChange = 0;
+watch(() => settings.value.outlinePanelSide, () => {
+  scrollBeforeSideChange = tocContentRef.value?.scrollTop ?? 0;
+}, { flush: 'sync' });
+watch(() => settings.value.outlinePanelSide, () => {
+  if (!props.floating && tocContentRef.value) tocContentRef.value.scrollTop = scrollBeforeSideChange;
+}, { flush: 'post' });
+
 const extractMarkdownHeadings = (markdown: string) => {
   if (!tocWorker) {
     tocWorker = new Worker(new URL('../workers/markdown-toc.worker.ts', import.meta.url), { type: 'module' });
