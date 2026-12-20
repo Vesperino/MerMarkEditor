@@ -1,6 +1,11 @@
 import { decodeHtmlEntities } from './html-entities';
+import { withAnchorsProtected } from './anchor-target';
 
 export function convertInlineToMarkdown(html: string): string {
+  return withAnchorsProtected(html, convertInlineWithoutAnchors);
+}
+
+function convertInlineWithoutAnchors(html: string): string {
   let result = html;
 
   // Protect inline code first to preserve content like <T>, <TId>

@@ -19,6 +19,7 @@ export const DOM_SELECTORS = {
   ACTIVE_EDITOR_CONTAINER: '.editor-pane.active .editor-container',
   PROSE_MIRROR: '.ProseMirror',
   EDITOR_CONTENT: '.editor-content',
+  LAZY_EDITOR: '.lazy-editor',
 } as const;
 
 /** Timing constants (in milliseconds) */

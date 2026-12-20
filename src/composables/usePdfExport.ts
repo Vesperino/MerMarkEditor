@@ -8,6 +8,7 @@ import printCssRaw from '../styles/print.css?raw';
 import { mathPrintCss } from '../utils/math-print';
 import { renderMathNodes } from '../utils/math';
 import { DOM_SELECTORS } from '../constants';
+import { anchorTargetsToExportIds } from '../utils/anchor-target';
 import { t } from '../i18n';
 import { paginate, serializePaged, type MarginBox } from '../utils/paged-media';
 
@@ -319,6 +320,8 @@ export function buildPrintDocument(
   meta: DocumentMeta = {},
 ): string {
   const m = resolveMargins(settings);
+  // The print document is standalone, so custom link targets can be real ids/names here.
+  contentHtml = anchorTargetsToExportIds(contentHtml);
   const documentStyle = settings.typographySource === 'current-editor'
     ? useDocumentStyle('light').value
     : settings.typographySource === 'custom' ? settings.documentStyleSnapshot : undefined;

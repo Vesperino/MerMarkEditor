@@ -293,10 +293,12 @@ export function headingDisplayText(escapedContent: string): string {
  * `slugger` defaults to a fresh instance per call, which is the correct scope —
  * one document conversion.
  */
-export function convertMarkdownHeaders(html: string, slugger = createHeadingSlugger()): string {
+export function convertMarkdownHeaders(html: string, slugger = createHeadingSlugger(), tagPlaceholder?: RegExp): string {
   return html.replace(/^(#{1,6}) (.*)$/gm, (_, hashes: string, content: string) => {
     const level = hashes.length;
-    const id = slugger.slug(headingDisplayText(content));
+    // `tagPlaceholder` matches the stand-ins for protected inline HTML tags. They
+    // are not heading text: `## <a id="x"></a>Title` must slug to "title".
+    const id = slugger.slug(headingDisplayText(tagPlaceholder ? content.replace(tagPlaceholder, '') : content));
     return `<h${level} id="${id}">${content}</h${level}>`;
   });
 }

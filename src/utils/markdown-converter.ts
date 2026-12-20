@@ -25,6 +25,7 @@ export {
 import { decodeHtmlEntities, escapeHtml } from './html-entities';
 import { protectMath, protectMathHtml } from './math';
 import { convertInlineToMarkdown, extractMermaidCode, processHtmlLists } from './html-to-markdown';
+import { anchorHtmlToMarkdown, withAnchorsProtected } from './anchor-target';
 import {
   buildMermaidBlockFor,
   getCurrentMermaidReadFormats,
@@ -223,8 +224,7 @@ export function htmlToMarkdown(
           const cleanText = text.replace(/<[^>]+>/g, '').trim();
           return `[${cleanText}](${href})`;
         });
-        return cellContent
-          .replace(/<[^>]+>/g, '')
+        return withAnchorsProtected(cellContent, content => content.replace(/<[^>]+>/g, ''))
           .trim();
       });
 
@@ -269,6 +269,9 @@ export function htmlToMarkdown(
 
   // Horizontal rule
   md = md.replace(/<hr[^>]*\/?>/gi, '\n---\n');
+
+  // Custom link targets go back to <a id="x"></a> (a link without href is not touched below)
+  md = anchorHtmlToMarkdown(md);
 
   // Links - must be BEFORE formatting to avoid capturing **text** inside links
   md = md.replace(/<a\s+[^>]*href=["']([^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href, text) => {
@@ -496,7 +499,7 @@ export function markdownToHtmlWithMeta(
   // as bullet/ordered lists.
 
   // Headers
-  html = convertMarkdownHeaders(html);
+  html = convertMarkdownHeaders(html, undefined, new RegExp(`${safeInlinePrefix}\\d+__`, 'g'));
 
   // Formatting + inline code
   html = convertMarkdownFormatting(html);
