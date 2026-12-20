@@ -250,6 +250,44 @@ describe('useSettings', () => {
     });
   });
 
+  describe('outline panel side', () => {
+    it('defaults to the left when existing settings have no panel side', async () => {
+      localStorageMock.setItem('mermark-settings', JSON.stringify({ outlineStyle: 'panel' }));
+      vi.resetModules();
+      const fresh = await import('../../composables/useSettings');
+      expect(fresh.useSettings().settings.value.outlinePanelSide).toBe('left');
+    });
+
+    it('loads the right side from storage and persists changes', async () => {
+      localStorageMock.setItem('mermark-settings', JSON.stringify({ outlinePanelSide: 'right' }));
+      vi.resetModules();
+      const fresh = await import('../../composables/useSettings');
+      const { settings, setOutlinePanelSide } = fresh.useSettings();
+      expect(settings.value.outlinePanelSide).toBe('right');
+
+      setOutlinePanelSide('left');
+      await nextTick();
+      expect(JSON.parse(localStorageMock.getItem('mermark-settings')!).outlinePanelSide).toBe('left');
+
+      setOutlinePanelSide('right');
+      await nextTick();
+      expect(JSON.parse(localStorageMock.getItem('mermark-settings')!).outlinePanelSide).toBe('right');
+    });
+
+    it('falls back from invalid saved values and ignores invalid setter calls', async () => {
+      localStorageMock.setItem('mermark-settings', JSON.stringify({ outlinePanelSide: 'top' }));
+      vi.resetModules();
+      const fresh = await import('../../composables/useSettings');
+      const { settings, setOutlinePanelSide } = fresh.useSettings();
+      expect(settings.value.outlinePanelSide).toBe('left');
+
+      setOutlinePanelSide('right');
+      setOutlinePanelSide('top' as 'left');
+      await nextTick();
+      expect(settings.value.outlinePanelSide).toBe('right');
+    });
+  });
+
   describe('singleton behavior', () => {
     it('should return the same settings instance across multiple calls', () => {
       const { settings: settings1 } = useSettings();
