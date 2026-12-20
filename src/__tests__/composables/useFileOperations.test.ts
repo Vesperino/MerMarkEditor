@@ -74,6 +74,7 @@ vi.mock('../../constants', () => ({
   DOM_SELECTORS: {
     EDITOR_CONTAINER: '.editor-container',
     ACTIVE_EDITOR_CONTAINER: '.editor-pane.active .editor-container',
+    LAZY_EDITOR: '.lazy-editor',
   },
   TIMING: { MAXIMIZE_ANIMATION_DELAY: 0 },
   LARGE_FILE_CHAR_THRESHOLD: 1_000_000,
@@ -843,5 +844,98 @@ describe('handleLinkClick — anchors', () => {
     expect(() => handleLinkClick('#100%-coverage')).not.toThrow();
     expect(() => handleLinkClick('#a%zz')).not.toThrow();
     expect(onAnchorNotFound).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ============================================================
+// handleLinkClick — custom anchors (<a id> / <a name>), issue #199
+// ============================================================
+
+describe('handleLinkClick — custom anchors', () => {
+  const build = (html: string, tops: Record<string, number> = {}) => {
+    document.body.innerHTML = `<div class="editor-pane active"><div class="editor-container">${html}</div></div>`;
+    const container = document.querySelector<HTMLElement>('.editor-container')!;
+    const calls: unknown[] = [];
+    container.scrollTo = ((arg: unknown) => calls.push(arg)) as typeof container.scrollTo;
+    container.getBoundingClientRect = (() => ({ top: 0 })) as never;
+    for (const [selector, top] of Object.entries(tops)) {
+      document.querySelector<HTMLElement>(selector)!.getBoundingClientRect = (() => ({ top })) as never;
+    }
+    return calls;
+  };
+
+  it('scrolls to <a data-anchor-id> (the form <a id> takes in the visual editor)', () => {
+    const { options } = makeOptions();
+    const { handleLinkClick } = useFileOperations(options as never);
+    const calls = build('<p><a data-anchor-id="part-01" class="md-anchor"></a></p>', { '[data-anchor-id]': 300 });
+
+    handleLinkClick('#part-01');
+
+    expect(calls).toEqual([{ top: 280, behavior: 'smooth' }]);
+  });
+
+  it('scrolls to <a data-anchor-name> (the form <a name> takes)', () => {
+    const { options } = makeOptions();
+    const { handleLinkClick } = useFileOperations(options as never);
+    const calls = build('<p><a data-anchor-name="legacy"></a></p>', { '[data-anchor-name]': 120 });
+
+    handleLinkClick('#legacy');
+
+    expect(calls).toEqual([{ top: 100, behavior: 'smooth' }]);
+  });
+
+  it('does not touch the real element that carries the same id as the anchor value', () => {
+    const onAnchorNotFound = vi.fn();
+    const { options } = makeOptions({}, { onAnchorNotFound });
+    const { handleLinkClick } = useFileOperations(options as never);
+    // An author writing <a id="toolbar"> must not be able to point links at app chrome,
+    // and a link to #toolbar must not match something that is not a document anchor.
+    const calls = build('<div id="toolbar"></div><a data-anchor-id="elsewhere"></a>');
+    document.getElementById('toolbar')!.getBoundingClientRect = (() => ({ top: 50 })) as never;
+
+    handleLinkClick('#elsewhere');
+    expect(calls).toHaveLength(1);
+    handleLinkClick('#nope');
+    expect(onAnchorNotFound).toHaveBeenCalledWith('nope');
+  });
+
+  it('is case sensitive and does not interpret the target as a selector', () => {
+    const onAnchorNotFound = vi.fn();
+    const { options } = makeOptions({}, { onAnchorNotFound });
+    const { handleLinkClick } = useFileOperations(options as never);
+    const calls = build('<a data-anchor-id="part-01"></a>');
+
+    expect(() => handleLinkClick('#PART-01')).not.toThrow();
+    expect(() => handleLinkClick('#a"],[data-anchor-id')).not.toThrow();
+
+    expect(calls).toHaveLength(0);
+    expect(onAnchorNotFound).toHaveBeenCalledTimes(2);
+  });
+
+  it('prefers an exact heading id, so heading links keep working next to custom anchors', () => {
+    const { options } = makeOptions();
+    const { handleLinkClick } = useFileOperations(options as never);
+    const calls = build('<a data-anchor-id="section-1"></a><h2 id="section-1">Section 1</h2>', { h2: 700 });
+
+    handleLinkClick('#section-1');
+
+    expect(calls).toEqual([{ top: 680, behavior: 'smooth' }]);
+  });
+
+  it('searches the whole large-file scroller and scrolls it, not a single chunk', () => {
+    const { options } = makeOptions();
+    const { handleLinkClick } = useFileOperations(options as never);
+    document.body.innerHTML =
+      '<div class="lazy-editor"><section><div class="editor-container"><p>first chunk</p></div></section>' +
+      '<section><div class="editor-container"><a data-anchor-id="far"></a></div></section></div>';
+    const scroller = document.querySelector<HTMLElement>('.lazy-editor')!;
+    const calls: unknown[] = [];
+    scroller.scrollTo = ((arg: unknown) => calls.push(arg)) as typeof scroller.scrollTo;
+    scroller.getBoundingClientRect = (() => ({ top: 0 })) as never;
+    document.querySelector<HTMLElement>('[data-anchor-id]')!.getBoundingClientRect = (() => ({ top: 900 })) as never;
+
+    handleLinkClick('#far');
+
+    expect(calls).toEqual([{ top: 880, behavior: 'smooth' }]);
   });
 });

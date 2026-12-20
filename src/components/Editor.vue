@@ -104,6 +104,7 @@ import { FootnoteRef, FootnoteSection } from "../extensions/FootnoteExtension";
 import { DocumentSearchExtension } from "../extensions/DocumentSearchExtension";
 import { MoveBlockExtension } from "../extensions/MoveBlockExtension";
 import { SafeHtmlBlockExtension } from "../extensions/SafeHtmlBlockExtension";
+import { AnchorTarget } from "../extensions/AnchorTargetExtension";
 import type { VisualSearchMatch, VisualTextMap } from "../composables/useDocumentSearch";
 import { useI18n } from "../i18n";
 import { isTableOnlyHtml, isTableOnlyText } from "../utils/table-paste";
@@ -538,6 +539,7 @@ const editor = useEditor({
     DocumentSearchExtension,
     MoveBlockExtension,
     SafeHtmlBlockExtension,
+    AnchorTarget,
     CharacterCount.configure({
       limit: null,
     }),
@@ -1303,6 +1305,22 @@ defineExpose({
 :where(.editor-content .tiptap) sup.footnote-ref:hover {
   color: var(--link-hover);
   text-decoration: underline;
+}
+
+/* Custom link target (<a id="x"></a>): invisible to readers, a faint mark while editing */
+:where(.editor-content .tiptap) a.md-anchor {
+  display: inline-block;
+  width: 0;
+  overflow: visible;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+:where(.editor-content .tiptap[contenteditable="true"]) a.md-anchor::before {
+  content: "#";
+  font-size: 0.75em;
+  opacity: 0.35;
+  pointer-events: none;
 }
 
 /* Footnote hover tooltip (Obsidian-style) */

@@ -1,3 +1,5 @@
+import { ANCHOR_ID_ATTR, ANCHOR_NAME_ATTR, isValidAnchorName } from './anchor-target';
+
 const SAFE_TAGS = new Set(['p', 'strong', 'em', 'br', 'a', 'img', 'details', 'summary']);
 const DROP_WITH_CONTENT = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math']);
 
@@ -138,6 +140,12 @@ const copySafeAttributes = (source: Element, target: Element, tag: string) => {
     if (href && safeUrl(href)) target.setAttribute('href', href);
     const title = source.getAttribute('title');
     if (title) target.setAttribute('title', title);
+    // Custom link targets. The author's value never becomes a real id/name in
+    // the app DOM; see utils/anchor-target.ts.
+    const id = source.getAttribute('id');
+    if (isValidAnchorName(id)) target.setAttribute(ANCHOR_ID_ATTR, id);
+    const name = source.getAttribute('name');
+    if (isValidAnchorName(name)) target.setAttribute(ANCHOR_NAME_ATTR, name);
   }
   if (tag === 'img') {
     const src = source.getAttribute('src');

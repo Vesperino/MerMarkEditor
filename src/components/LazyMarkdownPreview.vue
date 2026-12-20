@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { Editor as TiptapEditor } from '@tiptap/vue-3';
 import Editor from './Editor.vue';
-import { htmlToMarkdown, markdownToHtml } from '../utils/markdown-converter';
+import { generateSlug, htmlToMarkdown, markdownToHtml } from '../utils/markdown-converter';
+import { findAnchorElement, markdownDefinesAnchor } from '../utils/anchor-target';
 import { splitMarkdownForLazyPreview } from '../utils/lazy-markdown';
 import { extractMarkdownToc } from '../utils/markdown-toc';
 
@@ -79,6 +80,39 @@ const scrollToMarkdownOffset = async (offset: number): Promise<void> => {
 };
 
 defineExpose({ getMarkdown, flush, scrollToMarkdownOffset });
+
+/** Index of the chunk that defines `#target` (custom anchor first, then a heading slug), or -1. */
+const findChunkForAnchor = (target: string): number => {
+  const custom = chunks.value.findIndex(chunk => markdownDefinesAnchor(chunk.markdown, target));
+  if (custom >= 0) return custom;
+  return chunks.value.findIndex(chunk =>
+    extractMarkdownToc(chunk.markdown).some(item => generateSlug(item.text) === target));
+};
+
+/**
+ * Only chunks near the viewport are rendered, so an in-page link can point at
+ * text that is not in the DOM yet. Bring its chunk into view first; the
+ * parent then does the precise scroll once the target exists.
+ */
+const handleLinkClick = async (href: string): Promise<void> => {
+  const root = scrollerRef.value;
+  if (root && href.startsWith('#')) {
+    let target = href.slice(1);
+    try { target = decodeURIComponent(target); } catch { /* keep raw */ }
+    const rendered = Array.from(root.querySelectorAll('[id]')).some(el => el.id === target)
+      || findAnchorElement(root, target);
+    if (!rendered) {
+      const chunkIndex = findChunkForAnchor(target);
+      if (chunkIndex >= 0) {
+        root.scrollTop = heights.slice(0, chunkIndex).reduce((sum, height) => sum + height, 0);
+        updateViewport();
+        await nextTick();
+        await nextTick();
+      }
+    }
+  }
+  emit('link-click', href);
+};
 
 const resetDocument = (markdown: string) => {
   chunks.value = splitMarkdownForLazyPreview(markdown);
@@ -222,7 +256,7 @@ onBeforeUnmount(() => {
           :editable="true"
           @update:model-value="(html: string) => handleChunkUpdate(index, html)"
           @update:has-changes="(changed: boolean) => changed && emit('update:hasChanges', true)"
-          @link-click="(href: string) => emit('link-click', href)"
+          @link-click="handleLinkClick"
         />
       </section>
     </div>

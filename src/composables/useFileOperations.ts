@@ -8,6 +8,7 @@ import { captureMarkdownSave, matchesMarkdownSave, type MarkdownContent, type Ma
 import { isImageFile, toForwardSlashes } from '../utils/image-file-utils';
 import { resolveImageLink } from '../utils/image-resolver';
 import { isMacPlatform } from '../utils/platform';
+import { findAnchorElement } from '../utils/anchor-target';
 import { aiCommands } from '../services/aiCommands';
 import type { Tab, TabImage } from './useTabs';
 import { EMPTY_TAB_CONTENT, DEFAULT_FILE_NAME, DOM_SELECTORS, LARGE_FILE_CHAR_THRESHOLD } from '../constants';
@@ -423,6 +424,23 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     document.querySelector(DOM_SELECTORS.ACTIVE_EDITOR_CONTAINER) ??
     document.querySelector(DOM_SELECTORS.EDITOR_CONTAINER);
 
+  /**
+   * Large-file mode renders the document as many small editors inside one
+   * `.lazy-editor` scroller; the first `.editor-container` is only one chunk
+   * and does not scroll, so anchors are searched and scrolled there instead.
+   */
+  const findAnchorSearchRoot = (): Element | null =>
+    document.querySelector(DOM_SELECTORS.LAZY_EDITOR) ?? findEditorContainer();
+
+  /** The element that actually scrolls: the container itself, else the nearest scrollable ancestor. */
+  const findScrollParent = (start: Element): Element => {
+    for (let el: Element | null = start; el; el = el.parentElement) {
+      const overflowY = window.getComputedStyle(el).overflowY;
+      if ((overflowY === 'auto' || overflowY === 'scroll') && el.scrollHeight > el.clientHeight) return el;
+    }
+    return start;
+  };
+
   /** Ignore differences that only come from a slugger disagreeing about separators. */
   const looseAnchorKey = (value: string): string =>
     value.toLowerCase().replace(/-+/g, '-').replace(/^-|-$/g, '');
@@ -453,6 +471,10 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
       .find((el) => el.id === targetId);
     if (exact) return exact;
 
+    // `<a id="x"></a>` / `<a name="x"></a>`; compared as plain strings.
+    const custom = findAnchorElement(container, targetId);
+    if (custom) return custom;
+
     const wanted = looseAnchorKey(targetId);
     if (!wanted) return null;
 
@@ -475,13 +497,14 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
       } catch {
         targetId = raw;
       }
-      const editorContainer = findEditorContainer();
-      const targetElement = editorContainer ? findAnchorTarget(editorContainer, targetId) : null;
-      if (targetElement && editorContainer) {
-        const containerRect = editorContainer.getBoundingClientRect();
+      const searchRoot = findAnchorSearchRoot();
+      const targetElement = searchRoot ? findAnchorTarget(searchRoot, targetId) : null;
+      if (targetElement && searchRoot) {
+        const scroller = findScrollParent(searchRoot);
+        const containerRect = scroller.getBoundingClientRect();
         const elementRect = targetElement.getBoundingClientRect();
-        const scrollOffset = elementRect.top - containerRect.top + editorContainer.scrollTop - 20;
-        editorContainer.scrollTo({ top: scrollOffset, behavior: 'smooth' });
+        const scrollOffset = elementRect.top - containerRect.top + scroller.scrollTop - 20;
+        scroller.scrollTo({ top: scrollOffset, behavior: 'smooth' });
       } else {
         // Used to return silently, which is indistinguishable from a dead app.
         onAnchorNotFound?.(targetId);
