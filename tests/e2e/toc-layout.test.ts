@@ -114,3 +114,68 @@ test.describe('table of contents panel position (#194)', () => {
     await expect(page.getByRole('button', { name: 'Right', exact: true })).toHaveCount(0);
   });
 });
+
+// Tab order must follow the screen order: a right-hand panel sits after the
+// document in the DOM, a left-hand one before it.
+test.describe('table of contents panel focus order (#194)', () => {
+  const MARP = ['---', 'marp: true', '---', '', '# Slide one', '', '---', '', '## Slide two'].join('\n');
+
+  async function openWith(
+    page: import('@playwright/test').Page,
+    side: 'left' | 'right',
+    files: Record<string, string>,
+    path: string,
+  ) {
+    await page.setViewportSize({ width: 1197, height: 797 });
+    await page.addInitScript((value) => {
+      localStorage.setItem(
+        'mermark-settings',
+        JSON.stringify({ outlineStyle: 'panel', outlinePanelSide: value, ai: { hasSeenFirstRun: true } }),
+      );
+    }, side);
+    await setupTauriMocks(page, { initialFs: files, openFilePath: path });
+    await page.goto('/');
+  }
+
+  // 'before' | 'after': where the document element is relative to the panel in DOM order.
+  async function domPosition(page: import('@playwright/test').Page, documentSelector: string) {
+    return page.evaluate((selector) => {
+      const panel = document.querySelector('.toc-sidebar');
+      const doc = document.querySelector(selector);
+      if (!panel || !doc) return 'missing';
+      return panel.compareDocumentPosition(doc) & Node.DOCUMENT_POSITION_FOLLOWING ? 'before' : 'after';
+    }, documentSelector);
+  }
+
+  for (const side of ['left', 'right'] as const) {
+    test(`regular editor, ${side}: DOM order matches the screen order`, async ({ page }) => {
+      await openWith(page, side, { [PATH]: MARKDOWN }, PATH);
+      await expect(page.locator('.toc-sidebar .toc-panel')).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('.toc-sidebar')).toHaveCount(1);
+      expect(await domPosition(page, '.split-container')).toBe(side === 'left' ? 'before' : 'after');
+      const panel = (await page.locator('.toc-sidebar .toc-panel').boundingBox())!;
+      const editor = (await page.locator('.split-container').boundingBox())!;
+      if (side === 'left') expect(panel.x + panel.width).toBeLessThanOrEqual(editor.x + 1);
+      else expect(panel.x).toBeGreaterThanOrEqual(editor.x + editor.width - 1);
+    });
+
+    test(`large file, ${side}: DOM order matches the screen order`, async ({ page }) => {
+      const big = '# Section header\n\nText.\n\n'.repeat(60_000);
+      await openWith(page, side, { '/test/big.md': big }, '/test/big.md');
+      await expect(page.locator('.lazy-editor')).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('.toc-sidebar .toc-panel')).toBeVisible({ timeout: 10_000 });
+      expect(await domPosition(page, '.lazy-editor')).toBe(side === 'left' ? 'before' : 'after');
+    });
+  }
+
+  test('Marp, right: editor, live preview, then the panel', async ({ page }) => {
+    await openWith(page, 'right', { '/test/slides.md': MARP }, '/test/slides.md');
+    await page.locator('.marp-bar-btn:not(.marp-bar-btn--primary)').last().click();
+    await expect(page.locator('.marp-live-pane')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.toc-sidebar .toc-panel')).toBeVisible();
+    const x = async (selector: string) => (await page.locator(selector).first().boundingBox())!.x;
+    expect(await x('.split-container')).toBeLessThan(await x('.marp-live-pane'));
+    expect(await x('.marp-live-pane')).toBeLessThan(await x('.toc-sidebar'));
+    expect(await domPosition(page, '.marp-live-pane')).toBe('after');
+  });
+});

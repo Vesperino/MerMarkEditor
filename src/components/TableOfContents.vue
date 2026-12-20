@@ -588,9 +588,8 @@ onUnmounted(() => {
 
 <style scoped>
 .toc-sidebar { height: 100%; flex-shrink: 0; }
-/* The sidebar is a flex item next to the document (and the Marp preview), so
-   `order` moves it to the far end without touching the template. */
-.toc-sidebar--right { order: 1; }
+/* App.vue renders a right-hand panel after the document in the DOM, so Tab order
+   matches the screen; only the divider has to switch sides here. */
 .toc-sidebar--right .toc-panel { border-right: none; border-left: 1px solid var(--border-primary); }
 .editor-index {
   position: absolute;
