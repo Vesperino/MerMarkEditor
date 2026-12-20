@@ -179,3 +179,127 @@ test.describe('table of contents panel focus order (#194)', () => {
     expect(await domPosition(page, '.marp-live-pane')).toBe('after');
   });
 });
+
+// Changing the side must not cost the reader their place: the document is not
+// moved in the DOM, and the panel keeps its list position and active entry.
+test.describe('table of contents panel keeps its state when the side changes (#194)', () => {
+  const PATH = '/test/long.md';
+
+  async function open(page: import('@playwright/test').Page, markdown: string) {
+    await page.setViewportSize({ width: 1197, height: 797 });
+    await page.addInitScript(() => {
+      if (!localStorage.getItem('mermark-settings')) {
+        localStorage.setItem(
+          'mermark-settings',
+          JSON.stringify({ outlineStyle: 'panel', ai: { hasSeenFirstRun: true } }),
+        );
+      }
+    });
+    await setupTauriMocks(page, { initialFs: { [PATH]: markdown }, openFilePath: PATH });
+    await page.goto('/');
+  }
+
+  async function chooseSide(page: import('@playwright/test').Page, side: 'Left' | 'Right') {
+    await page.locator('.settings-btn').click();
+    await page.locator('.settings-tabs').getByRole('button', { name: 'Appearance' }).click();
+    await page.getByRole('button', { name: side, exact: true }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.toc-sidebar')).toHaveCount(1);
+  }
+
+  // Records every time the document element is taken out of the DOM (a move counts as one).
+  async function watchDocumentNode(page: import('@playwright/test').Page, documentSelector: string) {
+    await page.evaluate((selector) => {
+      const node = document.querySelector(selector)!;
+      (window as unknown as { __docRemovals: number }).__docRemovals = 0;
+      new MutationObserver((records) => {
+        for (const r of records) {
+          for (const removed of r.removedNodes) if (removed === node) (window as unknown as { __docRemovals: number }).__docRemovals++;
+        }
+      }).observe(node.parentElement!, { childList: true });
+    }, documentSelector);
+  }
+  const documentRemovals = (page: import('@playwright/test').Page) =>
+    page.evaluate(() => (window as unknown as { __docRemovals: number }).__docRemovals);
+
+  // Scrolls the document and the panel list, then reports where both ended up.
+  async function scrollBoth(page: import('@playwright/test').Page, documentSelector: string, doc: number, list: number) {
+    await page.evaluate(([selector, docTop, listTop]) => {
+      const scroller = (document.querySelector(selector) as HTMLElement | null)!;
+      scroller.scrollTop = docTop as number;
+      (document.querySelector('.toc-sidebar .toc-content') as HTMLElement).scrollTop = listTop as number;
+    }, [documentSelector, doc, list] as const);
+    await page.waitForTimeout(300);
+  }
+
+  async function positions(page: import('@playwright/test').Page, documentSelector: string) {
+    return page.evaluate((selector) => ({
+      doc: Math.round((document.querySelector(selector) as HTMLElement).scrollTop),
+      list: Math.round((document.querySelector('.toc-sidebar .toc-content') as HTMLElement).scrollTop),
+      active: document.querySelector('.toc-sidebar .toc-item.active .toc-item-text')?.textContent ?? null,
+    }), documentSelector);
+  }
+
+  test('regular document: both scroll positions survive left, right and left again', async ({ page }) => {
+    const markdown = Array.from({ length: 80 }, (_, i) => `# Heading ${i + 1}\n\n${'Some text. '.repeat(120)}\n`).join('\n');
+    await open(page, markdown);
+    await expect(page.locator('.toc-sidebar .toc-item')).toHaveCount(80, { timeout: 15_000 });
+    // The scrolling element of a regular document is the nearest scrollable ancestor of the editor.
+    const selector = await page.evaluate(() => {
+      let el = document.querySelector('.editor-pane.active .tiptap')?.parentElement ?? null;
+      while (el && !(el.scrollHeight > el.clientHeight + 50 && getComputedStyle(el).overflowY !== 'visible')) el = el.parentElement;
+      if (!el) return '';
+      el.setAttribute('data-test-scroller', '');
+      return '[data-test-scroller]';
+    });
+    expect(selector).not.toBe('');
+    await scrollBoth(page, selector, 6000, 800);
+    const before = await positions(page, selector);
+    expect(before.doc).toBeGreaterThan(5000);
+    expect(before.list).toBeGreaterThan(500);
+    await watchDocumentNode(page, '.editor-area .split-container');
+
+    await chooseSide(page, 'Right');
+    expect(await positions(page, selector)).toEqual(before);
+    await chooseSide(page, 'Left');
+    expect(await positions(page, selector)).toEqual(before);
+    expect(await documentRemovals(page)).toBe(0);
+  });
+
+  test('large file: list position and active entry survive left, right and left again', async ({ page }) => {
+    const big = Array.from({ length: 60_000 }, (_, i) => `# Section ${i + 1}\n\nText.\n`).join('\n');
+    await open(page, big);
+    await expect(page.locator('.lazy-editor')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.toc-sidebar .toc-item').first()).toBeVisible({ timeout: 20_000 });
+    await page.evaluate(() => {
+      (document.querySelector('.toc-sidebar .toc-content') as HTMLElement).scrollTop = 160_000;
+    });
+    await page.waitForTimeout(500);
+    await page.locator('.toc-sidebar .toc-item').nth(3).click();
+    await expect(page.locator('.toc-sidebar .toc-item.active')).toHaveCount(1);
+    await page.waitForTimeout(500);
+    const read = () => page.evaluate(() => ({
+      list: Math.round((document.querySelector('.toc-sidebar .toc-content') as HTMLElement).scrollTop),
+      doc: Math.round((document.querySelector('.lazy-editor') as HTMLElement).scrollTop),
+      active: document.querySelector('.toc-sidebar .toc-item.active .toc-item-text')?.textContent ?? null,
+    }));
+    // The lazy document keeps measuring its sections for a moment after a jump.
+    let before = await read();
+    for (let i = 0; i < 20; i++) {
+      await page.waitForTimeout(250);
+      const next = await read();
+      if (next.doc === before.doc) break;
+      before = next;
+    }
+    await watchDocumentNode(page, '.large-editor-body .lazy-editor');
+    expect(before.list).toBeGreaterThan(100_000);
+    expect(before.active).not.toBeNull();
+    expect(before.doc).toBeGreaterThan(0);
+
+    await chooseSide(page, 'Right');
+    expect(await read()).toEqual(before);
+    await chooseSide(page, 'Left');
+    expect(await read()).toEqual(before);
+    expect(await documentRemovals(page)).toBe(0);
+  });
+});
