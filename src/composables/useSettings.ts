@@ -20,6 +20,8 @@ import {
 export type ThemeMode = 'light' | 'dark';
 export type ThemeVariant = 'default' | 'minimal';
 export type OutlineStyle = 'hover' | 'panel';
+/** Which side of the document the side-panel table of contents sits on. */
+export type OutlinePanelSide = 'left' | 'right';
 export type CodeThemeMode = 'dark' | 'light';
 export type CliKind = 'claude' | 'codex' | 'ollama' | 'openai';
 export type PanelSide = 'left' | 'right';
@@ -152,6 +154,7 @@ export interface AppSettings {
   theme: ThemeMode;
   themeVariant: ThemeVariant;
   outlineStyle: OutlineStyle;
+  outlinePanelSide: OutlinePanelSide;
   codeTheme: CodeThemeMode;
   codeWordWrap: boolean;
   documentStyle: DocumentStyleId;
@@ -191,6 +194,10 @@ const STORAGE_KEY = 'mermark-settings';
 
 function isOutlineStyle(value: unknown): value is OutlineStyle {
   return value === 'hover' || value === 'panel';
+}
+
+function isOutlinePanelSide(value: unknown): value is OutlinePanelSide {
+  return value === 'left' || value === 'right';
 }
 
 /** crypto.randomUUID is available in modern browsers; fall back to Math.random for very old engines (test envs). */
@@ -332,6 +339,7 @@ function loadSettings(): AppSettings {
         ...parsed,
         themeVariant,
         outlineStyle: isOutlineStyle(parsed.outlineStyle) ? parsed.outlineStyle : defaults.outlineStyle,
+        outlinePanelSide: isOutlinePanelSide(parsed.outlinePanelSide) ? parsed.outlinePanelSide : defaults.outlinePanelSide,
         workspace: mergedWorkspace,
         ai: mergedAi,
       };
@@ -392,6 +400,7 @@ function getDefaultSettings(): AppSettings {
     theme: 'light',
     themeVariant: 'default',
     outlineStyle: 'hover',
+    outlinePanelSide: 'left',
     codeTheme: 'dark',
     codeWordWrap: true,
     documentStyle: 'github',
@@ -498,6 +507,10 @@ export function useSettings() {
 
   const setOutlineStyle = (style: OutlineStyle) => {
     if (isOutlineStyle(style)) settings.value.outlineStyle = style;
+  };
+
+  const setOutlinePanelSide = (side: OutlinePanelSide) => {
+    if (isOutlinePanelSide(side)) settings.value.outlinePanelSide = side;
   };
 
   const setOpenWorkspaces = (list: OpenWorkspaceEntry[]) => {
@@ -740,6 +753,7 @@ export function useSettings() {
     toggleTheme,
     setThemeVariant,
     setOutlineStyle,
+    setOutlinePanelSide,
     toggleCodeWordWrap,
     setCodeTheme,
     setDocumentStyle,

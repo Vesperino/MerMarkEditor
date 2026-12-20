@@ -361,3 +361,37 @@ describe('quick layout switch', () => {
     expect(wrapper.find('.toc-switch-btn').exists()).toBe(false);
   });
 });
+
+describe('side panel position', () => {
+  async function mountPanel(side: 'left' | 'right', floating = false) {
+    const { useSettings } = await import('../../composables/useSettings');
+    const { settings } = useSettings();
+    settings.value.outlineStyle = floating ? 'hover' : 'panel';
+    settings.value.outlinePanelSide = side;
+    const editor = makeEditor('<h1>Overview</h1>');
+    wrapper = mount(TableOfContents, { props: { floating, editorInstance: editor } });
+    await nextTick();
+    return settings;
+  }
+
+  it('marks the side panel as right-docked only when the right side is chosen', async () => {
+    await mountPanel('right');
+    expect(wrapper.find('.toc-sidebar').classes()).toContain('toc-sidebar--right');
+    wrapper.unmount();
+
+    await mountPanel('left');
+    expect(wrapper.find('.toc-sidebar').classes()).not.toContain('toc-sidebar--right');
+  });
+
+  it('follows the setting live and never affects the floating index', async () => {
+    const settings = await mountPanel('left');
+    settings.value.outlinePanelSide = 'right';
+    await nextTick();
+    expect(wrapper.find('.toc-sidebar').classes()).toContain('toc-sidebar--right');
+    wrapper.unmount();
+
+    await mountPanel('right', true);
+    expect(wrapper.find('.toc-sidebar').exists()).toBe(false);
+    expect(wrapper.find('.editor-index').classes()).not.toContain('toc-sidebar--right');
+  });
+});

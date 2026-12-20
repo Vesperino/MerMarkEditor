@@ -25,6 +25,7 @@ const {
   setTheme,
   setThemeVariant,
   setOutlineStyle,
+  setOutlinePanelSide,
   setCodeTheme,
   setDocumentStyle,
   setDocumentStyleOverride,
@@ -621,6 +622,32 @@ onUnmounted(() => {
                     @click="setOutlineStyle('panel')"
                   >
                     {{ t.outlineStylePanel }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="settings.outlineStyle === 'panel'" class="setting-row">
+              <span id="outline-panel-side-label" class="setting-label">{{ t.outlinePanelSide }}</span>
+              <div class="setting-control">
+                <div class="toggle-group" role="group" aria-labelledby="outline-panel-side-label">
+                  <button
+                    type="button"
+                    class="toggle-option"
+                    :class="{ active: settings.outlinePanelSide === 'left' }"
+                    :aria-pressed="settings.outlinePanelSide === 'left'"
+                    @click="setOutlinePanelSide('left')"
+                  >
+                    {{ t.outlinePanelSideLeft }}
+                  </button>
+                  <button
+                    type="button"
+                    class="toggle-option"
+                    :class="{ active: settings.outlinePanelSide === 'right' }"
+                    :aria-pressed="settings.outlinePanelSide === 'right'"
+                    @click="setOutlinePanelSide('right')"
+                  >
+                    {{ t.outlinePanelSideRight }}
                   </button>
                 </div>
               </div>

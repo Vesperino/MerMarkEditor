@@ -15,7 +15,9 @@ const INDEX_PAGE_GAP = 8;
 
 const { t } = useI18n();
 const { zoomScale } = useEditorZoom();
-const { setOutlineStyle } = useSettings();
+const { settings, setOutlineStyle } = useSettings();
+// Only the side panel has a side; the floating index always sits on the editor's right edge.
+const panelOnRight = computed(() => settings.value.outlinePanelSide === 'right');
 const injectedEditor = inject<Ref<Editor | null>>('editor', ref(null));
 const props = withDefaults(defineProps<{
   markdown?: string | null;
@@ -485,7 +487,7 @@ onUnmounted(() => {
   <div
     ref="indexRoot"
     v-show="!floating || headings.length > 0"
-    :class="floating ? 'editor-index' : 'toc-sidebar'"
+    :class="floating ? 'editor-index' : ['toc-sidebar', { 'toc-sidebar--right': panelOnRight }]"
     :style="floating ? { '--editor-index-inset': `${indexInset}px`, '--editor-index-width': `${INDEX_WIDTH}px` } : undefined"
     @pointerenter="floating && onPointerEnter($event)"
     @pointerleave="floating && onPointerLeave($event)"
@@ -586,6 +588,10 @@ onUnmounted(() => {
 
 <style scoped>
 .toc-sidebar { height: 100%; flex-shrink: 0; }
+/* The sidebar is a flex item next to the document (and the Marp preview), so
+   `order` moves it to the far end without touching the template. */
+.toc-sidebar--right { order: 1; }
+.toc-sidebar--right .toc-panel { border-right: none; border-left: 1px solid var(--border-primary); }
 .editor-index {
   position: absolute;
   top: 24px;

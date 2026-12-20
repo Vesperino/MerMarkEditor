@@ -263,6 +263,9 @@ export interface Translations {
   outlineStylePanelHint: string;
   outlineSwitchToPanel: string;
   outlineSwitchToFloating: string;
+  outlinePanelSide: string;
+  outlinePanelSideLeft: string;
+  outlinePanelSideRight: string;
   editor: string;
   code: string;
   general: string;
