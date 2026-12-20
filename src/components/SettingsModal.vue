@@ -607,6 +607,7 @@ onUnmounted(() => {
                     class="toggle-option"
                     :class="{ active: settings.outlineStyle === 'hover' }"
                     :aria-pressed="settings.outlineStyle === 'hover'"
+                    :title="t.outlineStyleHoverHint"
                     @click="setOutlineStyle('hover')"
                   >
                     {{ t.outlineStyleHover }}
@@ -616,6 +617,7 @@ onUnmounted(() => {
                     class="toggle-option"
                     :class="{ active: settings.outlineStyle === 'panel' }"
                     :aria-pressed="settings.outlineStyle === 'panel'"
+                    :title="t.outlineStylePanelHint"
                     @click="setOutlineStyle('panel')"
                   >
                     {{ t.outlineStylePanel }}

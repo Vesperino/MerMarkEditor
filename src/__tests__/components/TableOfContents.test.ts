@@ -327,3 +327,37 @@ describe('floating document index', () => {
     expect(wrapper.emitted('close')).toHaveLength(1);
   });
 });
+
+describe('quick layout switch', () => {
+  it('offers the side panel from the floating index and changes the saved layout', async () => {
+    const { useSettings } = await import('../../composables/useSettings');
+    const { settings } = useSettings();
+    settings.value.outlineStyle = 'hover';
+    await mountIndex();
+    await wrapper.find('.index-trigger').trigger('click');
+    const button = wrapper.find('.toc-switch-btn');
+    expect(button.attributes('aria-label')).toBe('Show as side panel');
+    await button.trigger('click');
+    expect(settings.value.outlineStyle).toBe('panel');
+  });
+
+  it('offers the floating index from the side panel, but not for large files', async () => {
+    const { useSettings } = await import('../../composables/useSettings');
+    const { settings } = useSettings();
+    settings.value.outlineStyle = 'panel';
+    const editor = makeEditor('<h1>Overview</h1>');
+    wrapper = mount(TableOfContents, { props: { editorInstance: editor } });
+    await nextTick();
+    const button = wrapper.find('.toc-switch-btn');
+    expect(button.attributes('aria-label')).toBe('Show as floating index');
+    await button.trigger('click');
+    expect(settings.value.outlineStyle).toBe('hover');
+    expect(wrapper.emitted('close')).toBeUndefined();
+
+    wrapper.unmount();
+    vi.stubGlobal('Worker', class { postMessage() {} terminate() {} });
+    wrapper = mount(TableOfContents, { props: { markdown: '# Big\n\ntext' } });
+    await nextTick();
+    expect(wrapper.find('.toc-switch-btn').exists()).toBe(false);
+  });
+});

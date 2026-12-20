@@ -6,6 +6,7 @@ import { SCROLL_OFFSET } from '../constants';
 import { targetScrollTop } from '../utils/scroll';
 import { pickActiveHeading } from '../composables/useScrollSpy';
 import { useEditorZoom } from '../composables/useEditorZoom';
+import { useSettings } from '../composables/useSettings';
 import type { MarkdownTocItem } from '../utils/markdown-toc';
 
 const INDEX_WIDTH = 36;
@@ -14,6 +15,7 @@ const INDEX_PAGE_GAP = 8;
 
 const { t } = useI18n();
 const { zoomScale } = useEditorZoom();
+const { setOutlineStyle } = useSettings();
 const injectedEditor = inject<Ref<Editor | null>>('editor', ref(null));
 const props = withDefaults(defineProps<{
   markdown?: string | null;
@@ -512,12 +514,41 @@ onUnmounted(() => {
       :inert="floating && !isOpen ? true : undefined">
       <div class="toc-header">
         <h3 class="toc-title">{{ t.tableOfContents }}</h3>
-        <button v-if="!floating" class="toc-close-btn" @click="emit('close')" :title="t.close" :aria-label="t.close">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18"/>
-            <line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
-        </button>
+        <div class="toc-header-actions">
+          <!-- Quick switch between the two layouts; the choice is the same one Settings offers.
+               Large files have no floating index, so the panel is the only layout there. -->
+          <button
+            v-if="floating"
+            class="toc-switch-btn"
+            @click="setOutlineStyle('panel')"
+            :title="t.outlineSwitchToPanel"
+            :aria-label="t.outlineSwitchToPanel"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2"/>
+              <line x1="9" y1="4" x2="9" y2="20"/>
+            </svg>
+          </button>
+          <button
+            v-else-if="props.markdown === null"
+            class="toc-switch-btn"
+            @click="setOutlineStyle('hover')"
+            :title="t.outlineSwitchToFloating"
+            :aria-label="t.outlineSwitchToFloating"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="14" y1="7" x2="21" y2="7"/>
+              <line x1="10" y1="12" x2="21" y2="12"/>
+              <line x1="16" y1="17" x2="21" y2="17"/>
+            </svg>
+          </button>
+          <button v-if="!floating" class="toc-close-btn" @click="emit('close')" :title="t.close" :aria-label="t.close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div v-if="!floating || isOpen" ref="tocContentRef" class="toc-content" @scroll.passive="onTocScroll">
@@ -589,7 +620,7 @@ onUnmounted(() => {
 .index-mark.active { background: var(--primary); opacity: .9; }
 .index-trigger:hover, .index-trigger[aria-expanded="true"] { background: var(--hover-bg); }
 .index-trigger:hover .index-mark { opacity: .65; }
-.index-trigger:focus-visible, .toc-item:focus-visible, .toc-close-btn:focus-visible {
+.index-trigger:focus-visible, .toc-item:focus-visible, .toc-close-btn:focus-visible, .toc-switch-btn:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
@@ -646,6 +677,8 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
+.toc-header-actions { display: flex; align-items: center; gap: 2px; }
+
 .toc-title {
   font-size: 12px;
   font-weight: 600;
@@ -655,7 +688,8 @@ onUnmounted(() => {
   margin: 0;
 }
 
-.toc-close-btn {
+.toc-close-btn,
+.toc-switch-btn {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -669,7 +703,8 @@ onUnmounted(() => {
   transition: all 0.15s;
 }
 
-.toc-close-btn:hover {
+.toc-close-btn:hover,
+.toc-switch-btn:hover {
   background: var(--hover-bg);
   color: var(--text-primary);
 }
