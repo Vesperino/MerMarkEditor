@@ -1,0 +1,51 @@
+import { invoke } from '@tauri-apps/api/core';
+import { readTextFile, writeTextFile, rename, remove, stat } from '@tauri-apps/plugin-fs';
+import { isMacPlatform } from './platform';
+
+/**
+ * Hidden, unpredictable sibling name: a temp file never reuses a path that
+ * already exists and does not show up as `<file>.<suffix>` in a folder listing.
+ */
+export function uniqueTempPath(filePath: string, suffix = 'tmp'): string {
+  const cut = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1;
+  const random = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  return `${filePath.slice(0, cut)}.${filePath.slice(cut)}.${random}.${suffix}`;
+}
+
+/** Permission bits of the file being replaced, where the platform reports them. */
+export async function readFileMode(filePath: string): Promise<number | undefined> {
+  try {
+    const info = await stat(filePath);
+    return typeof info.mode === 'number' ? info.mode & 0o777 : undefined;
+  } catch {
+    return undefined; // new file: nothing to carry over
+  }
+}
+
+/**
+ * Replaces `filePath` with `content`: the text goes to a new, exclusively
+ * created temp file in the same folder (keeping the target's permission bits),
+ * is read back and compared, then renamed over the target. The temp file is
+ * removed when anything fails.
+ */
+export async function atomicWriteText(filePath: string, content: string): Promise<void> {
+  const tmpPath = uniqueTempPath(filePath);
+  try {
+    const mode = await readFileMode(filePath);
+    await writeTextFile(tmpPath, content, mode === undefined ? { createNew: true } : { createNew: true, mode });
+    const written = await readTextFile(tmpPath);
+    if (written !== content) {
+      throw new Error('Atomic save verification failed: written content does not match');
+    }
+    await rename(tmpPath, filePath);
+  } catch (error) {
+    try { await remove(tmpPath); } catch { /* temp file may not exist */ }
+    throw error;
+  }
+}
+
+/** Like `atomicWriteText`, but lets the macOS scoped-document save handle the file first. */
+export async function writeDocumentAtomically(filePath: string, content: string): Promise<void> {
+  if (isMacPlatform() && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
+  await atomicWriteText(filePath, content);
+}

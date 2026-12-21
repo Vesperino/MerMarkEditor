@@ -255,3 +255,29 @@ test.describe('Auto-save', () => {
     expect(getFs()[SAMPLE_PATH]).toContain('This is a test file. Edited.');
   });
 });
+
+test.describe('Auto-save and files changed on disk', () => {
+  test('auto-save does not overwrite a file that another program changed', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('mermark-settings', JSON.stringify({ ai: { hasSeenFirstRun: true }, autoSave: true }));
+    });
+    const { getFs, getCalls, triggerExternalChange } = await setupTauriMocks(page, {
+      initialFs: { [SAMPLE_PATH]: SAMPLE_MD },
+      openFilePath: SAMPLE_PATH,
+    });
+
+    await page.goto('/');
+    await waitForTab(page, 'hello.md');
+    await page.waitForTimeout(500);
+    await page.locator('.ProseMirror p').first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Edited.');
+    await triggerExternalChange(SAMPLE_PATH, '# Changed elsewhere\n');
+    const writesBefore = getCalls().filter(c => c.cmd === 'write').length;
+    await page.waitForTimeout(6_500);
+
+    expect(getFs()[SAMPLE_PATH]).toBe('# Changed elsewhere\n');
+    expect(getCalls().filter(c => c.cmd === 'write').length).toBe(writesBefore);
+    await expect(page.locator('.tab-bar .tab').first()).toBeVisible();
+  });
+});

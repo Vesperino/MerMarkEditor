@@ -4,11 +4,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { copyFile, writeTextFile, exists, readTextFile, remove } from '@tauri-apps/plugin-fs';
+import { copyFile, exists, readTextFile, remove } from '@tauri-apps/plugin-fs';
 import { open } from '@tauri-apps/plugin-dialog';
 import { htmlToMarkdown, markdownToHtml } from './utils/markdown-converter';
 import { sourcePreservingMarkdown } from './utils/source-preserving-markdown';
-import { captureMarkdownSave, matchesMarkdownSave, normalizeMarkdown, serializeMarkdown, type MarkdownContent } from './utils/markdown-save';
+import { captureMarkdownSave, normalizeMarkdown, serializeMarkdown } from './utils/markdown-save';
+import { paneTabContent } from './utils/pane-tab-content';
+import type { Tab } from './composables/useTabs';
 import { inlineMarkdownImages, getDirectoryFromFilePath } from './utils/image-resolver';
 import type { Editor as TiptapEditor } from '@tiptap/vue-3';
 
@@ -489,7 +491,7 @@ const {
   openFileFromPath,
   saveFile,
   saveFileAs,
-  saveTabToPath,
+  saveTabToPath, autoSaveTabToPath,
   handleLinkClick,
   confirmExternalLink,
   cancelExternalLink,
@@ -1698,35 +1700,24 @@ const {
 // ============ Auto-save ============
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Save a specific tab from any pane
+// Content of a specific tab of a specific pane (live editor only for the active tab of the active pane)
+const paneTabSnapshot = (paneId: string, tab: Tab) =>
+  captureMarkdownSave(tab, paneTabContent(
+    tab,
+    tab.id === activeTabId.value && paneId === activePaneId.value,
+    { getMarkdownOverride: getLiveMarkdownOverride, getEditorHtml: getEditorContent },
+  ));
+
+// Save a specific tab from any pane. Unattended: it never opens a dialog. A file
+// that changed on disk is left alone and the tab stays dirty.
 const saveTabFromPane = async (paneId: string, tabId: string) => {
   const pane = splitState.value.panes.find(p => p.id === paneId);
   const tab = pane?.tabs.find(t => t.id === tabId);
   if (!tab?.filePath || !tab.hasChanges || tab.image) return;
 
   try {
-    // For active tab in active pane, get fresh content from editor; for others, use stored content
-    const getContent = (): MarkdownContent => {
-      const active = tabId === activeTabId.value && paneId === activePaneId.value;
-      const raw = active ? getLiveMarkdownOverride() : tab.pendingMarkdown ?? null;
-      return raw !== null ? { markdown: raw } : { html: active ? getEditorContent() : tab.content };
-    };
-    const snapshot = captureMarkdownSave(tab, getContent());
-    const markdown = snapshot.markdown;
-    const filePath = tab.filePath;
-    markSaveStart(filePath);
-    try {
-      await writeTextFile(filePath, markdown);
-    } finally {
-      markSaveEnd(filePath, markdown);
-    }
-
-    if (matchesMarkdownSave(snapshot, getContent())) {
-      tab.hasChanges = false;
-      if ('html' in snapshot.content) tab.content = snapshot.content.html;
-      tab.sourceMarkdown = markdown;
-    }
-    tab.originalMarkdown = markdown;
+    const saved = await autoSaveTabToPath(tab, tab.filePath, paneTabSnapshot(paneId, tab));
+    if (!saved) console.warn('[AutoSave] Skipped: the file changed on disk, the tab keeps its unsaved changes');
   } catch (error) {
     console.error('Błąd automatycznego zapisywania:', error);
   }
@@ -1738,12 +1729,7 @@ const saveTabForTransfer = async (paneId: string, tabId: string): Promise<boolea
   const pane = splitState.value.panes.find(p => p.id === paneId);
   const tab = pane?.tabs.find(t => t.id === tabId);
   if (!tab?.filePath || tab.image) return false;
-  const active = tabId === activeTabId.value && paneId === activePaneId.value;
-  const getContent = (): MarkdownContent => {
-    const raw = active ? getLiveMarkdownOverride() : tab.pendingMarkdown ?? null;
-    return raw !== null ? { markdown: raw } : { html: active ? getEditorContent() : tab.content };
-  };
-  return saveTabToPath(tab, tab.filePath, captureMarkdownSave(tab, getContent()));
+  return saveTabToPath(tab, tab.filePath, paneTabSnapshot(paneId, tab));
 };
 
 // Save all tabs with unsaved changes across all panes
