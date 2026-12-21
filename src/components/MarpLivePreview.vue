@@ -4,6 +4,7 @@ import { Marp } from '@marp-team/marp-core';
 import { renderDeck } from '../composables/useMarpExport';
 import { bundleMarpMathFonts } from '../utils/marp-fonts';
 import { blockWebImagesInHtml, blockedImagesAsMarkdown } from '../utils/web-images';
+import { dropEmbeddedFramesFromFragment } from '../utils/embedded-frames';
 
 const props = defineProps<{ markdown: string }>();
 
@@ -31,13 +32,13 @@ function render() {
   // them responsive to the pane width. The deck CSS (incl. any author `style:`
   // directive) lives inside this Shadow DOM, so it is encapsulated — at worst it
   // restyles this preview pane, it cannot reach the app document.
-  shadow.innerHTML = `<style>
+  shadow.innerHTML = dropEmbeddedFramesFromFragment(`<style>
     :host, * { box-sizing: border-box; }
     .deck { padding: 16px; display: flex; flex-direction: column; gap: 16px; align-items: center; }
     .deck svg[data-marpit-svg], .deck > svg { width: 100%; height: auto; max-width: 960px;
       box-shadow: 0 2px 12px rgba(0,0,0,.25); border-radius: 6px; }
     ${css}
-  </style><div class="deck">${body}</div>`;
+  </style><div class="deck">${body}</div>`);
 }
 
 onMounted(() => {
