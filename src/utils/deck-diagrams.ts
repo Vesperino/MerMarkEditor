@@ -7,7 +7,7 @@
  * diagram that cannot be drawn keeps its code block.
  */
 import { MERMAID_SECURITY_CONFIG, initializeDiagramEngine, recoverDiagramEngine } from './mermaid-config';
-import { sanitizeDiagramSvg } from './diagram-styles';
+import { hasOutsideReference, sanitizeDiagramSvg } from './diagram-styles';
 
 const MERMAID_BLOCK = /<pre\b[^>]*>\s*<code class="language-mermaid">([\s\S]*?)<\/code>\s*<\/pre>/g;
 
@@ -28,6 +28,33 @@ const SAFE_LINK_SCHEME = /^(?:https?|mailto):/i;
 
 const normalizeUrl = (value: string) => value.trim().replace(/[\u0000-\u0020]+/g, '');
 
+/**
+ * Value with CSS escapes resolved, comments and blanks removed, lower case, so
+ * that `U\\52L (`, `url (` and `/**\/url(` are all read the same way.
+ */
+function readableCss(value: string): string {
+  return value
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?/gi, (_m, hex: string) => {
+      const code = parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+    })
+    .replace(/\\([\s\S])/g, '$1')
+    .replace(/[\u0000-\u0020\u007f-\u009f]+/g, '')
+    .toLowerCase();
+}
+
+/** True when a value has a `url(` that is not a reference into the same document, or a function that loads. */
+function loadsFromOutside(value: string): boolean {
+  const css = readableCss(value);
+  if (/@import|image-set\(|image\(|src\(|expression\(|-moz-binding|behavior:/.test(css)) return true;
+  for (const at of css.matchAll(/url\(/g)) {
+    const next = css.slice(at.index! + 4).replace(/^['"]/, '');
+    if (!next.startsWith('#')) return true;
+  }
+  return false;
+}
+
 function decodeCode(escaped: string): string {
   return escaped
     .replace(/&lt;/g, '<')
@@ -45,10 +72,13 @@ export function stripActiveSvgContent(root: ParentNode): void {
   for (const el of Array.from(root.querySelectorAll('*'))) {
     const tag = el.tagName.toLowerCase();
     if (REMOVED_ELEMENTS.has(tag)) { el.remove(); continue; }
+    if (tag === 'style' && hasOutsideReference(el.textContent ?? '')) { el.remove(); continue; }
     const isImage = tag === 'img' || tag === 'image';
     for (const attr of Array.from(el.attributes)) {
       const name = attr.name.toLowerCase();
       if (name.startsWith('on') || name === 'srcset') { el.removeAttribute(attr.name); continue; }
+      // mask, marker-*, clip-path, filter, fill, stroke, cursor, style ...: any attribute
+      if (loadsFromOutside(attr.value)) { el.removeAttribute(attr.name); continue; }
       if (!URL_ATTRIBUTES.has(name)) continue;
       const value = normalizeUrl(attr.value);
       const keep = value.startsWith('#')
