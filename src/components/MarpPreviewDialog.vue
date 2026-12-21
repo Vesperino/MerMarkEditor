@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { t } from '../i18n';
+import { bundleMarpMathFonts } from '../utils/marp-fonts';
 import { renderDeck, buildStandaloneHtml, splitSlides, useMarpExport } from '../composables/useMarpExport';
 
 const props = defineProps<{
@@ -21,7 +22,10 @@ const isFullscreen = ref(false);
 const isPlaying = ref(false);
 let autoplayTimer: ReturnType<typeof setInterval> | null = null;
 
-const deck = computed(() => renderDeck(props.markdown));
+const deck = computed(() => {
+  const rendered = renderDeck(props.markdown);
+  return { ...rendered, css: bundleMarpMathFonts(rendered.css) };
+});
 const srcdoc = computed(() => buildStandaloneHtml(deck.value, props.title));
 const fallbackCount = computed(() => Math.max(1, splitSlides(props.markdown).length));
 const renderedCount = ref(fallbackCount.value);

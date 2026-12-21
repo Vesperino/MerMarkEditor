@@ -32,6 +32,11 @@ describe('content security policy of the app', () => {
     expect(conf.app.security.dangerousDisableAssetCspModification).toContain('style-src');
   });
 
+  it('allows one font host for the built-in slide theme and nothing else for styles or fonts', () => {
+    expect(csp['style-src']).toBe("'self' 'unsafe-inline' https://fonts.bunny.net");
+    expect(csp['font-src']).toBe("'self' data: https://fonts.bunny.net");
+  });
+
   it('lets the app build its first window itself, so it gets the navigation rules', () => {
     expect(conf.app.windows[0].create).toBe(false);
   });
