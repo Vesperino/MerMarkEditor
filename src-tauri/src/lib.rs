@@ -1077,13 +1077,11 @@ struct StartupEnvOverride {
 // (#189): both variables below switch off hardware acceleration completely, and
 // the software path they leave is the less used one. They are applied only when
 // the user asks for the old behaviour with `MERMARK_SOFTWARE_RENDERING=1`, which
-// can help with rendering glitches on fragile GPU stacks (NVIDIA, VMs) where EGL
-// itself works. NOTE: these vars cannot prevent the `Could not create default
-// EGL display: EGL_BAD_PARAMETER` abort from #106 — since WebKitGTK 2.46 the
-// WebProcess initializes its EGL display before the preference store is applied
-// (WebPage.cpp: drawingArea->updatePreferences runs ahead of updatePreferences),
-// so the abort is reachable regardless. The actual #106 fix is in release.yml:
-// the AppImage must not bundle libwayland-client.so.0.
+// can help with rendering glitches. NOTE: these vars do not prevent the `Could
+// not create default EGL display: EGL_BAD_PARAMETER` abort from #106: it
+// happens the same with and without them (checked on WebKitGTK 2.52.6). The
+// actual #106 fix is in release.yml: the AppImage must not bundle
+// libwayland-client.so.0.
 #[cfg(any(test, target_os = "linux"))]
 const LINUX_WEBKIT_RENDER_OVERRIDES: [StartupEnvOverride; 2] = [
     StartupEnvOverride { key: "WEBKIT_DISABLE_DMABUF_RENDERER", value: "1" },

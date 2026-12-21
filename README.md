@@ -371,7 +371,7 @@ This is standard behavior for open-source software distributed without a paid co
 
 ### Troubleshooting
 
-**Linux: the window is blank, garbled or flickers.** MerMark lets WebKitGTK pick its own rendering path. On some graphics setups (older GPUs, virtual machines, some NVIDIA drivers) software rendering works better. Start MerMark with `MERMARK_SOFTWARE_RENDERING=1` to switch it on:
+**Linux: the window is blank, garbled or flickers.** MerMark lets WebKitGTK pick its own rendering path. If you see this, try starting MerMark with `MERMARK_SOFTWARE_RENDERING=1`, which makes WebKitGTK render in software:
 
 ```sh
 # .deb / .rpm install
