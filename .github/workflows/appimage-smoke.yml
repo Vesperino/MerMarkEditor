@@ -55,14 +55,14 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install frontend dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       # No signing key here: PRs from forks get no repository secrets, so the key
       # would arrive empty and tauri would still try to decode it. The assertions
       # below only read the AppImage itself, never the updater artifacts.
       - name: Build AppImage
         run: |
-          pnpm tauri build --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          pnpm tauri build --bundles appimage --config '{"bundle":{"createUpdaterArtifacts":false}}' -- --locked
 
       - name: Assert AppImage bundles no libwayland-client (#106)
         run: |
