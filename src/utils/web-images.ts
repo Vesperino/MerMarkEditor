@@ -195,3 +195,23 @@ export function blockWebImagesInMarkdown(markdown: string): string {
   }
   return blockWebImagesInHtml(out);
 }
+
+/**
+ * For a renderer that shows raw HTML as plain text (the live Marp preview):
+ * an `<img>` tag already blocked by `blockWebImagesInHtml` is replaced by a
+ * Markdown image with the static placeholder, so it is drawn as a frame
+ * instead of being printed. Only tags that carry the blocking marker are touched.
+ */
+export function blockedImagesAsMarkdown(markdown: string): string {
+  if (!/<img\b/i.test(markdown)) return markdown;
+  return markdown.replace(TAG_RE, (tag, name: string) => {
+    if (name.toLowerCase() !== 'img') return tag;
+    const attrs = new Map<string, string>();
+    for (const m of tag.slice(1 + name.length).matchAll(ATTR_RE)) {
+      attrs.set(m[1].toLowerCase(), decodeCharacterReferences(m[2] ?? m[3] ?? m[4] ?? ''));
+    }
+    if (!attrs.has('data-original-src') || !/^data:image\/svg\+xml/i.test((attrs.get('src') ?? '').trim())) return tag;
+    const alt = (attrs.get('alt') ?? '').replace(/[[\]\\\r\n]/g, ' ');
+    return `![${alt}](${WEB_IMAGE_MARKDOWN_PLACEHOLDER})`;
+  });
+}
