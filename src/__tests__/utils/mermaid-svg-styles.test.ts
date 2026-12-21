@@ -13,6 +13,13 @@ const clean = (css: string) => sanitizeDiagramStyleText(css, ID);
 const rule = (body: string) => `#d1 .node{${body}}`;
 
 describe('styles of a rendered diagram: nothing reaches outside', () => {
+  it('checks a selector with very many comments in a short time', () => {
+    const css = `#d1 ${'/**/ '.repeat(60000)}.node{fill:red}`;
+    const started = Date.now();
+    expect(clean(css)).toBe(css);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
   it('keeps what Mermaid itself writes, byte for byte', () => {
     const css =
       '#d1{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#333;}' +
