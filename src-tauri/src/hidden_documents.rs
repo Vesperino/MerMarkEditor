@@ -330,13 +330,18 @@ mod tests {
         assert!(read_grants(directory.path()).is_err());
     }
 
+    // A folder whose own name is not dot-prefixed, so visible paths stay visible.
+    fn scratch() -> tempfile::TempDir {
+        tempfile::Builder::new().prefix("scratch").tempdir().unwrap()
+    }
+
     fn only(allowed: &Path) -> impl Fn(&Path) -> bool + '_ {
         move |path| path == allowed
     }
 
     #[test]
     fn saves_a_hidden_file_and_a_file_in_hidden_folders_that_were_granted() {
-        let guard = tempfile::tempdir().unwrap();
+        let guard = scratch();
         let root = guard.path().canonicalize().unwrap();
         let dotfile = root.join(".a.md");
         let nested = root.join(".one/.two/a.md");
@@ -355,7 +360,7 @@ mod tests {
 
     #[test]
     fn saves_a_new_file_at_a_granted_hidden_path() {
-        let guard = tempfile::tempdir().unwrap();
+        let guard = scratch();
         let root = guard.path().canonicalize().unwrap();
         fs::create_dir_all(root.join(".d")).unwrap();
         let target = root.join(".d/new.md");
@@ -365,7 +370,7 @@ mod tests {
 
     #[test]
     fn refuses_a_path_that_was_never_granted() {
-        let guard = tempfile::tempdir().unwrap();
+        let guard = scratch();
         let root = guard.path().canonicalize().unwrap();
         let ungranted = root.join(".ssh/notes.md");
         fs::create_dir_all(ungranted.parent().unwrap()).unwrap();
@@ -380,7 +385,7 @@ mod tests {
 
     #[test]
     fn refuses_other_file_types_and_links_to_ungranted_targets() {
-        let guard = tempfile::tempdir().unwrap();
+        let guard = scratch();
         let root = guard.path().canonicalize().unwrap();
         let rc = root.join(".bashrc");
         fs::write(&rc, "keep").unwrap();
@@ -401,7 +406,7 @@ mod tests {
 
     #[test]
     fn remembers_only_allowed_hidden_regular_documents() {
-        let guard = tempfile::tempdir().unwrap();
+        let guard = scratch();
         let root = guard.path().canonicalize().unwrap();
         let hidden = root.join(".n/a.md");
         fs::create_dir_all(hidden.parent().unwrap()).unwrap();
@@ -429,7 +434,7 @@ mod tests {
 
     #[test]
     fn saved_access_is_revalidated_on_load() {
-        let guard = tempfile::tempdir().unwrap();
+        let guard = scratch();
         let root = guard.path().canonicalize().unwrap();
         let good = root.join(".n/a.md");
         fs::create_dir_all(good.parent().unwrap()).unwrap();
