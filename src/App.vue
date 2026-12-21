@@ -489,6 +489,7 @@ const {
   openFileFromPath,
   saveFile,
   saveFileAs,
+  saveTabToPath,
   handleLinkClick,
   confirmExternalLink,
   cancelExternalLink,
@@ -1691,6 +1692,7 @@ const {
   getMarkdownOverride: getLiveMarkdownOverride,
   switchToTab,
   syncActiveTabContent,
+  saveTab: saveTabToPath,
 });
 
 // ============ Auto-save ============
@@ -1728,6 +1730,20 @@ const saveTabFromPane = async (paneId: string, tabId: string) => {
   } catch (error) {
     console.error('Błąd automatycznego zapisywania:', error);
   }
+};
+
+// Saves a dragged tab before it moves to another window. Goes through the same
+// save as Ctrl+S, so a file changed on disk is put to the user instead of overwritten.
+const saveTabForTransfer = async (paneId: string, tabId: string): Promise<boolean> => {
+  const pane = splitState.value.panes.find(p => p.id === paneId);
+  const tab = pane?.tabs.find(t => t.id === tabId);
+  if (!tab?.filePath || tab.image) return false;
+  const active = tabId === activeTabId.value && paneId === activePaneId.value;
+  const getContent = (): MarkdownContent => {
+    const raw = active ? getLiveMarkdownOverride() : tab.pendingMarkdown ?? null;
+    return raw !== null ? { markdown: raw } : { html: active ? getEditorContent() : tab.content };
+  };
+  return saveTabToPath(tab, tab.filePath, captureMarkdownSave(tab, getContent()));
 };
 
 // Save all tabs with unsaved changes across all panes
@@ -2350,6 +2366,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
         <SplitContainer
           ref="splitContainerRef"
           :show-index="showHoverOutline"
+          :save-tab-for-transfer="saveTabForTransfer"
           @link-click="handleLinkClick"
           @close-tab-request="handleCloseTabRequest"
           @changes-updated="handleChangesUpdated"

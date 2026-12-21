@@ -17,10 +17,6 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
   save: vi.fn(() => Promise.resolve(null)),
 }));
 
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  writeTextFile: vi.fn(() => Promise.resolve()),
-}));
-
 vi.mock('../../utils/markdown-converter', () => ({
   htmlToMarkdown: vi.fn((html: string) => html),
 }));
@@ -49,6 +45,7 @@ describe('useCloseConfirmation', () => {
       getEditorHtml: vi.fn(() => '<p>Editor content</p>'),
       switchToTab: vi.fn(() => Promise.resolve()),
       syncActiveTabContent: vi.fn(),
+      saveTab: vi.fn(() => Promise.resolve(true)),
     };
   };
 

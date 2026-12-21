@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { writeTextFile } from '@tauri-apps/plugin-fs';
 import { useSplitView } from '../composables/useSplitView';
 import { useTabDrag } from '../composables/useTabDrag';
 import { useWindowManager } from '../composables/useWindowManager';
-import { htmlToMarkdown } from '../utils/markdown-converter';
 import EditorPane from './EditorPane.vue';
 
-defineProps<{ showIndex: boolean }>();
+const props = defineProps<{
+  showIndex: boolean;
+  /** Saves a tab with unsaved changes through the regular save path (disk-change check included).
+   *  Resolves to false when the user declined; the tab is then not transferred. */
+  saveTabForTransfer?: (paneId: string, tabId: string) => Promise<boolean>;
+}>();
 
 const {
   splitState,
@@ -77,10 +80,13 @@ onMounted(() => {
       const pane = splitState.value.panes.find(p => p.id === paneId);
       const tab = pane?.tabs.find(t => t.id === tabId);
 
-      // Save file content before transfer
-      if (tab && !tab.image && tab.content) {
-        const markdownContent = htmlToMarkdown(tab.content).trimEnd();
-        await writeTextFile(filePath, markdownContent);
+      // The other window opens the file from disk, so unsaved edits are saved first
+      // through the regular save path. A tab without edits is never written.
+      if (tab && !tab.image && tab.hasChanges) {
+        if (!props.saveTabForTransfer || !await props.saveTabForTransfer(paneId, tabId)) {
+          console.log('[SplitContainer] Transfer cancelled: unsaved changes were not saved');
+          return;
+        }
       }
 
       // Get current window label and all windows

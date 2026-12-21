@@ -2,8 +2,7 @@ import { ref, type Ref } from 'vue';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { exit } from '@tauri-apps/plugin-process';
 import { save } from '@tauri-apps/plugin-dialog';
-import { writeTextFile } from '@tauri-apps/plugin-fs';
-import { captureMarkdownSave, matchesMarkdownSave, type MarkdownContent } from '../utils/markdown-save';
+import { captureMarkdownSave, type MarkdownContent, type MarkdownSaveSnapshot } from '../utils/markdown-save';
 import type { Tab } from './useTabs';
 
 export interface TabToSave {
@@ -18,6 +17,9 @@ export interface UseCloseConfirmationOptions {
   getMarkdownOverride?: () => string | null;
   switchToTab: (tabId: string, preserveHasChanges?: boolean) => Promise<void>;
   syncActiveTabContent?: () => void;
+  /** The shared save path (atomic write + on-disk change check). Resolves to false
+   *  when the user cancelled or chose the on-disk version; rejects when the write fails. */
+  saveTab: (tab: Tab, filePath: string, snapshot: MarkdownSaveSnapshot) => Promise<boolean>;
 }
 
 export interface UseCloseConfirmationReturn {
@@ -32,7 +34,7 @@ export interface UseCloseConfirmationReturn {
 }
 
 export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseCloseConfirmationReturn {
-  const { tabs, activeTabId, getEditorHtml, getMarkdownOverride, switchToTab, syncActiveTabContent } = options;
+  const { tabs, activeTabId, getEditorHtml, getMarkdownOverride, switchToTab, syncActiveTabContent, saveTab } = options;
 
   const showSaveConfirmDialog = ref(false);
   const currentTabToSave = ref<TabToSave | null>(null);
@@ -91,20 +93,11 @@ export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseC
       }
 
       if (filePath) {
-        const markdown = snapshot.markdown;
-        await writeTextFile(filePath, markdown);
-
-        // Update the tab
-        tab.filePath = filePath;
-        tab.fileName = filePath.split(/[/\\]/).pop() || 'Dokument';
-        tab.originalMarkdown = markdown;
-        const unchanged = matchesMarkdownSave(snapshot, getContent());
-        if (unchanged) {
-          tab.sourceMarkdown = markdown;
-          tab.hasChanges = false;
-        }
+        // A conflict with the file on disk is put to the user by the shared save
+        // path; if they decline, nothing is written and the close prompt stays.
+        if (!await saveTab(tab, filePath, snapshot)) return false;
         // Never close the window over edits made while the write was pending.
-        return unchanged;
+        return !tab.hasChanges;
       }
 
       // User cancelled save dialog

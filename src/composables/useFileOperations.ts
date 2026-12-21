@@ -54,6 +54,10 @@ export interface UseFileOperationsReturn {
   openFileFromPath: (filePath: string) => Promise<void>;
   saveFile: () => Promise<void>;
   saveFileAs: () => Promise<void>;
+  /** Saves a tab's captured content to `filePath` through the same path as Ctrl+S:
+   *  on-disk change check (asks the user on a conflict), atomic write, tab state update.
+   *  Resolves to false when the user cancelled or chose the on-disk version. Rejects when the write fails. */
+  saveTabToPath: (tab: Tab, filePath: string, snapshot: MarkdownSaveSnapshot) => Promise<boolean>;
   handleLinkClick: (href: string) => void;
   confirmExternalLink: () => Promise<void>;
   cancelExternalLink: () => void;
@@ -316,6 +320,9 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     return true;
   };
 
+  const saveTabToPath = (tab: Tab, filePath: string, snapshot: MarkdownSaveSnapshot): Promise<boolean> =>
+    writeAndUpdateTab(filePath, tab, snapshot);
+
   const saveFile = async (): Promise<void> => {
     try {
       const tab = tabs.value.find(t => t.id === activeTabId.value);
@@ -553,6 +560,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     openFileFromPath,
     saveFile,
     saveFileAs,
+    saveTabToPath,
     handleLinkClick,
     confirmExternalLink,
     cancelExternalLink,
