@@ -8,6 +8,8 @@ import type { Tab } from './useTabs';
 export interface TabToSave {
   tab: Tab;
   index: number;
+  /** Pane that holds the tab, when the window has several panes. */
+  paneId?: string;
 }
 
 export interface UseCloseConfirmationOptions {
@@ -20,6 +22,10 @@ export interface UseCloseConfirmationOptions {
   /** The shared save path (atomic write + on-disk change check). Resolves to false
    *  when the user cancelled or chose the on-disk version; rejects when the write fails. */
   saveTab: (tab: Tab, filePath: string, snapshot: MarkdownSaveSnapshot) => Promise<boolean>;
+  /** Unsaved tabs of every pane of the window. Without it only `tabs` is checked. */
+  getAllUnsavedTabs?: () => Array<{ paneId: string; tab: Tab }>;
+  /** Content of a tab of a given pane (the live editor only for the active tab of the active pane). */
+  snapshotForTab?: (paneId: string, tab: Tab) => MarkdownSaveSnapshot;
 }
 
 export interface UseCloseConfirmationReturn {
@@ -34,7 +40,7 @@ export interface UseCloseConfirmationReturn {
 }
 
 export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseCloseConfirmationReturn {
-  const { tabs, activeTabId, getEditorHtml, getMarkdownOverride, switchToTab, syncActiveTabContent, saveTab } = options;
+  const { tabs, activeTabId, getEditorHtml, getMarkdownOverride, switchToTab, syncActiveTabContent, saveTab, getAllUnsavedTabs, snapshotForTab } = options;
 
   const showSaveConfirmDialog = ref(false);
   const currentTabToSave = ref<TabToSave | null>(null);
@@ -43,6 +49,9 @@ export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseC
   const currentTabIndex = ref(0);
 
   const collectUnsavedTabs = (): TabToSave[] => {
+    if (getAllUnsavedTabs) {
+      return getAllUnsavedTabs().map(({ paneId, tab }) => ({ tab, paneId, index: tabs.value.indexOf(tab) }));
+    }
     const unsaved: TabToSave[] = [];
     tabs.value.forEach((tab, index) => {
       if (tab.hasChanges) {
@@ -75,14 +84,14 @@ export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseC
     }
   };
 
-  const saveTabContent = async (tab: Tab): Promise<boolean> => {
+  const saveTabContent = async (tab: Tab, paneId?: string): Promise<boolean> => {
     try {
       const getContent = (): MarkdownContent => {
         const raw = tab.id === activeTabId.value ? getMarkdownOverride?.() ?? null : tab.pendingMarkdown ?? null;
         return raw !== null ? { markdown: raw }
           : { html: tab.id === activeTabId.value ? getEditorHtml() : tab.content };
       };
-      const snapshot = captureMarkdownSave(tab, getContent());
+      const snapshot = paneId !== undefined && snapshotForTab ? snapshotForTab(paneId, tab) : captureMarkdownSave(tab, getContent());
       let filePath = tab.filePath;
 
       if (!filePath) {
@@ -111,7 +120,7 @@ export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseC
   const handleSave = async (): Promise<void> => {
     if (!currentTabToSave.value) return;
 
-    const saved = await saveTabContent(currentTabToSave.value.tab);
+    const saved = await saveTabContent(currentTabToSave.value.tab, currentTabToSave.value.paneId);
 
     if (saved) {
       processNextTab();

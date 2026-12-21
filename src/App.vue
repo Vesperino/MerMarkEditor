@@ -1695,6 +1695,8 @@ const {
   switchToTab,
   syncActiveTabContent,
   saveTab: saveTabToPath,
+  getAllUnsavedTabs,
+  snapshotForTab: (paneId, tab) => paneTabSnapshot(paneId, tab),
 });
 
 // ============ Auto-save ============
