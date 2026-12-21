@@ -1074,10 +1074,10 @@ struct StartupEnvOverride {
 }
 
 // WebKitGTK chooses its own rendering path, and MerMark no longer overrides it
-// (#189): both variables below switch off hardware acceleration completely and
-// left some X11 setups with a garbled window. They are applied only when the
-// user asks for the old behaviour with `MERMARK_SOFTWARE_RENDERING=1`, which
-// helps with rendering glitches on fragile GPU stacks (NVIDIA, VMs) where EGL
+// (#189): both variables below switch off hardware acceleration completely, and
+// the software path they leave is the less used one. They are applied only when
+// the user asks for the old behaviour with `MERMARK_SOFTWARE_RENDERING=1`, which
+// can help with rendering glitches on fragile GPU stacks (NVIDIA, VMs) where EGL
 // itself works. NOTE: these vars cannot prevent the `Could not create default
 // EGL display: EGL_BAD_PARAMETER` abort from #106 — since WebKitGTK 2.46 the
 // WebProcess initializes its EGL display before the preference store is applied
