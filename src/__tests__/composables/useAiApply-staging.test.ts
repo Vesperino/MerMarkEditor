@@ -19,7 +19,7 @@ describe('useAiApply.prepare', () => {
     const b = await apply.prepare({ kind: 'replace', payload: 'new' } as never, ctx);
 
     expect(a.ok).toBe(true);
-    expect(a.tmpPath).toMatch(/^\/d\/\.doc\.md\.[0-9a-f]{32}\.mermark-ai\.tmp$/);
+    expect(a.tmpPath).toMatch(/^\/d\/doc\.md\.[0-9a-f]{32}\.mermark-ai\.tmp$/);
     expect(a.tmpPath).not.toBe(b.tmpPath);
     expect(writes[0].opts).toMatchObject({ createNew: true });
   });

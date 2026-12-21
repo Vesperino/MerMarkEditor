@@ -80,7 +80,7 @@ describe('unattended save (autosave)', () => {
 
     expect(ok).toBe(true);
     expect(writes).toHaveLength(1);
-    expect(writes[0].path).toMatch(/^\/d\/\.a\.md\.[0-9a-f]{32}\.tmp$/);
+    expect(writes[0].path).toMatch(/^\/d\/a\.md\.[0-9a-f]{32}\.tmp$/);
     expect(writes[0].opts).toMatchObject({ createNew: true });
     expect(renames).toEqual([{ from: writes[0].path, to: '/d/a.md' }]);
     expect(disk.get('/d/a.md')).toBe('# edited');
@@ -101,6 +101,23 @@ describe('unattended save (autosave)', () => {
     expect(disk.get('/d/a.md')).toBe('# changed by another program');
     expect(tab.hasChanges).toBe(true);
     expect(tab.originalMarkdown).toBe('# on disk');
+  });
+
+  it('also guards a document that was loaded empty', async () => {
+    disk.set('/d/a.md', '# written by another program');
+    const tab = makeTab('t1', '/d/a.md', { originalMarkdown: '', sourceMarkdown: '' });
+    const ops = setup([tab], 't1');
+    expect(await ops.autoSaveTabToPath(tab, '/d/a.md', captureMarkdownSave(tab, { markdown: '# edited' }))).toBe(false);
+    expect(writes).toHaveLength(0);
+    expect(disk.get('/d/a.md')).toBe('# written by another program');
+  });
+
+  it('does not compare a never-loaded document (null) with the disk', async () => {
+    disk.set('/d/a.md', '# existing');
+    const tab = makeTab('t1', '/d/a.md', { originalMarkdown: null, sourceMarkdown: undefined });
+    const ops = setup([tab], 't1');
+    expect(await ops.autoSaveTabToPath(tab, '/d/a.md', captureMarkdownSave(tab, { markdown: '# new' }))).toBe(true);
+    expect(disk.get('/d/a.md')).toBe('# new');
   });
 
   it('skips the write when there is no conflict handler registered either', async () => {

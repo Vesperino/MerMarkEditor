@@ -26,7 +26,7 @@ vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
 const tmpOf = (target: string) => {
   const cut = target.lastIndexOf('/') + 1;
   const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return expect.stringMatching(new RegExp(`^${esc(target.slice(0, cut))}\\.${esc(target.slice(cut))}\\.[0-9a-f]{32}\\.tmp$`));
+  return expect.stringMatching(new RegExp(`^${esc(target.slice(0, cut))}${esc(target.slice(cut))}\\.[0-9a-f]{32}\\.tmp$`));
 };
 const createNewOpts = () => expect.objectContaining({ createNew: true });
 

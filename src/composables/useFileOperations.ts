@@ -230,7 +230,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
 
   // Disk content when it differs from what the tab last loaded or saved.
   const readChangedDiskContent = async (filePath: string, originalMarkdown: string | null): Promise<string | null> => {
-    if (!originalMarkdown) return null;
+    if (originalMarkdown === null) return null; // never loaded or saved: nothing to compare
     try {
       const currentDiskContent = await readTextFile(filePath);
       // Normalize line endings for comparison

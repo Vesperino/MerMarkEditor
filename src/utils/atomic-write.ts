@@ -1,15 +1,17 @@
 import { invoke } from '@tauri-apps/api/core';
-import { readTextFile, writeTextFile, rename, remove, stat } from '@tauri-apps/plugin-fs';
+import { readTextFile, writeTextFile, rename, remove, stat, exists } from '@tauri-apps/plugin-fs';
 import { isMacPlatform } from './platform';
 
 /**
- * Hidden, unpredictable sibling name: a temp file never reuses a path that
- * already exists and does not show up as `<file>.<suffix>` in a folder listing.
+ * Unpredictable sibling name `<name>.<random>.<suffix>`: a temp file never
+ * reuses a path that already exists. The name starts with the document's own
+ * name (no extra leading dot), so it stays inside the same file-access scope
+ * as the document itself.
  */
 export function uniqueTempPath(filePath: string, suffix = 'tmp'): string {
   const cut = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1;
   const random = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
-  return `${filePath.slice(0, cut)}.${filePath.slice(cut)}.${random}.${suffix}`;
+  return `${filePath.slice(0, cut)}${filePath.slice(cut)}.${random}.${suffix}`;
 }
 
 /** Permission bits of the file being replaced, where the platform reports them. */
@@ -18,7 +20,12 @@ export async function readFileMode(filePath: string): Promise<number | undefined
     const info = await stat(filePath);
     return typeof info.mode === 'number' ? info.mode & 0o777 : undefined;
   } catch {
-    return undefined; // new file: nothing to carry over
+    // A new file has nothing to carry over. An existing file whose mode could
+    // not be read is saved with default permissions; say so, but do not fail.
+    try {
+      if (await exists(filePath)) console.warn('Could not read the permissions of', filePath, '- saving with default permissions');
+    } catch { /* existence unknown */ }
+    return undefined;
   }
 }
 

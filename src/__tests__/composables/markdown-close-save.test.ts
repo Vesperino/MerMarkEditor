@@ -56,7 +56,7 @@ describe('window-close Markdown save', () => {
     const { tabs, close } = harness();
     await close.handleSave();
     const expected = '# Title\r\n\r\nnew  \r\n\r\n';
-    expect(mocks.write).toHaveBeenCalledWith(expect.stringMatching(/^\/test\/\.file\.md\.[0-9a-f]{32}\.tmp$/), expected, expect.objectContaining({ createNew: true }));
+    expect(mocks.write).toHaveBeenCalledWith(expect.stringMatching(/^\/test\/file\.md\.[0-9a-f]{32}\.tmp$/), expected, expect.objectContaining({ createNew: true }));
     expect(mocks.rename).toHaveBeenCalledWith(mocks.write.mock.calls[0][0], '/test/file.md');
     expect(tabs.value[0]).toMatchObject({ originalMarkdown: expected, sourceMarkdown: expected, hasChanges: false });
     expect(mocks.exit).toHaveBeenCalledWith(0);
