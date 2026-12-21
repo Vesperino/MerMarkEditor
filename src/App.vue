@@ -4,7 +4,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { copyFile, exists, readTextFile, remove } from '@tauri-apps/plugin-fs';
+import { copyFile, exists, remove } from '@tauri-apps/plugin-fs';
+import { readAiStagingCopy } from './utils/ai-staging';
 import { open } from '@tauri-apps/plugin-dialog';
 import { htmlToMarkdown, markdownToHtml } from './utils/markdown-converter';
 import { sourcePreservingMarkdown } from './utils/source-preserving-markdown';
@@ -1424,17 +1425,10 @@ const tmpRecovery = ref<{ tmpPath: string; content: string; modifiedAt: string }
 
 watch(aiDocPath, async (path) => {
   if (!path) { tmpRecovery.value = null; return; }
-  const tmpPath = `${path}.mermark-ai.tmp`;
-  try {
-    if (await exists(tmpPath)) {
-      const content = await readTextFile(tmpPath);
-      tmpRecovery.value = { tmpPath, content, modifiedAt: new Date().toISOString() };
-    } else {
-      tmpRecovery.value = null;
-    }
-  } catch {
-    tmpRecovery.value = null;
-  }
+  const staged = await readAiStagingCopy(path);
+  tmpRecovery.value = staged
+    ? { tmpPath: staged.path, content: staged.content, modifiedAt: new Date().toISOString() }
+    : null;
 });
 
 async function onTmpRestore() {
