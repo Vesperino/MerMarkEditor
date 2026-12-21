@@ -158,6 +158,29 @@ fn print_page_response(html: String) -> tauri::http::Response<Vec<u8>> {
         .unwrap()
 }
 
+/// Windows that may call the app's own commands. Plugin commands are checked
+/// against the window permissions by Tauri; the app's commands are not, so the
+/// print window, which has no business calling them, is refused here.
+fn may_call_app_commands(window_label: &str) -> bool {
+    window_label != PRINT_WINDOW_LABEL
+}
+
+/// Wraps the app's command handler so that calls from windows that may not
+/// make them are rejected before any command runs.
+fn guard_app_commands<R, F>(handler: F) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static
+where
+    R: tauri::Runtime,
+    F: Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
+{
+    move |invoke| {
+        if !may_call_app_commands(invoke.message.webview().label()) {
+            invoke.resolver.reject("this window may not call app commands");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 fn file_open_window(app: &tauri::AppHandle, closing_label: Option<&str>) -> Option<tauri::WebviewWindow> {
     // Keep the destination stable even when the app gains or loses focus.
     app.webview_windows()
@@ -1173,7 +1196,7 @@ pub fn run() {
         .manage(OpenFilesRegistry(Mutex::new(HashMap::new())))
         .manage(PrintHtmlState(Mutex::new(None)))
         .manage(ai::process::ChildRegistry::new())
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(guard_app_commands(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             macos_context_menu::prepare_macos_selection_menu,
             #[cfg(target_os = "macos")]
@@ -1235,7 +1258,7 @@ pub fn run() {
             ai_send,
             ai_cancel,
             ai_image_save
-        ])
+        ]))
         .setup(|app| {
             // The main window is built here, not from the config, so that it gets
             // the same navigation rules as every other window.
@@ -1353,6 +1376,13 @@ mod tests {
                 label.len() >= head.len() + tail.len() && label.starts_with(head) && label.ends_with(tail)
             }
         }
+    }
+
+    #[test]
+    fn only_the_print_window_is_refused_the_app_commands() {
+        assert!(may_call_app_commands("main"));
+        assert!(may_call_app_commands("window-3"));
+        assert!(!may_call_app_commands(PRINT_WINDOW_LABEL));
     }
 
     #[test]
