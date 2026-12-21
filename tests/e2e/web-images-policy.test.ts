@@ -81,8 +81,21 @@ test.describe('web images off: nothing is requested', () => {
     const requested = await open(page, false, DOC_PATH, DOC);
     expect(requested).toEqual([]);
     // The document is still shown, and the policy is in the page.
-    await expect(page.locator('meta[http-equiv="Content-Security-Policy"][data-mermark-web-images]')).toHaveAttribute('content', "img-src 'self' data: blob:");
+    await expect(page.locator('meta[http-equiv="Content-Security-Policy"][data-mermark-web-images]')).toHaveAttribute('content', "img-src 'self' data: blob:; object-src 'none'");
     expect(await page.locator('.ProseMirror img[data-original-src]').count()).toBeGreaterThan(5);
+  });
+
+  test('embedded objects are not loaded', async ({ page }) => {
+    const requested = await open(page, false, DOC_PATH, DOC);
+    await page.evaluate((host) => {
+      const o = document.createElement('object');
+      o.data = `https://${host}/obj-object.png`;
+      const e = document.createElement('embed');
+      e.src = `https://${host}/obj-embed.png`;
+      document.body.append(o, e);
+    }, HOST);
+    await page.waitForTimeout(1000);
+    expect(requested).toEqual([]);
   });
 
   test('Marp deck in the live preview and in Present (srcdoc frame)', async ({ page }) => {

@@ -71,14 +71,14 @@ describe('policy while web images are off', () => {
     expect(out).toContain('![b](data:image/svg+xml');
   });
 
-  it('adds one document policy that allows only same-origin, data and blob images', () => {
+  it('adds one document policy that allows only same-origin, data and blob images and no plugin content', () => {
     document.head.querySelectorAll('meta[data-mermark-web-images]').forEach(m => m.remove());
     enforceWebImagePolicy();
     enforceWebImagePolicy();
     const metas = document.head.querySelectorAll('meta[http-equiv="Content-Security-Policy"][data-mermark-web-images]');
     expect(metas).toHaveLength(1);
     expect(metas[0].getAttribute('content')).toBe(WEB_IMAGE_POLICY);
-    expect(WEB_IMAGE_POLICY).toBe("img-src 'self' data: blob:");
+    expect(WEB_IMAGE_POLICY).toBe("img-src 'self' data: blob:; object-src 'none'");
     metas.forEach(m => m.remove());
   });
 });

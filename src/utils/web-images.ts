@@ -26,7 +26,7 @@ function readStoredPreference(): boolean {
 }
 
 /** Document-level policy applied while web images are off. */
-export const WEB_IMAGE_POLICY = "img-src 'self' data: blob:";
+export const WEB_IMAGE_POLICY = "img-src 'self' data: blob:; object-src 'none'";
 const POLICY_MARKER = 'data-mermark-web-images';
 
 /**
