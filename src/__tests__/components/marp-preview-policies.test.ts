@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import MarpLivePreview from '../../components/MarpLivePreview.vue';
 import MarpPreviewDialog from '../../components/MarpPreviewDialog.vue';
@@ -48,4 +48,20 @@ describe('marp previews apply the font bundle and the image setting together', (
     expect(srcdocOn).toContain('data:font/woff2;base64,');
     on.unmount();
   });
+});
+
+describe('present dialog draws mermaid blocks', () => {
+  it('replaces the code block by a static svg once drawn, and keeps the frame sandbox', async () => {
+    const mermaid = (await import('mermaid')).default;
+    const spy = vi.spyOn(mermaid, 'render').mockImplementation(async (id: string) => ({
+      svg: `<svg id="${id}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="5" height="5"/></svg>`,
+      bindFunctions: undefined,
+    }) as never);
+    const wrapper = mount(MarpPreviewDialog, { props: { markdown: '# t\n\n```mermaid\ngraph TD\nA-->B\n```\n', title: 'deck' }, attachTo: document.body });
+    await vi.waitFor(() => expect(wrapper.find('iframe').attributes('srcdoc')).toContain('<div class="mermaid-diagram"><svg'));
+    expect(wrapper.find('iframe').attributes('srcdoc')).not.toContain('language-mermaid');
+    expect(wrapper.find('iframe').attributes('sandbox')).toBe('allow-same-origin');
+    spy.mockRestore();
+    wrapper.unmount();
+  }, 60000);
 });

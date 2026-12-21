@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { t } from '../i18n';
 import { bundleMarpMathFonts } from '../utils/marp-fonts';
 import { blockWebImagesInHtml } from '../utils/web-images';
-import { renderDeck, buildStandaloneHtml, splitSlides, useMarpExport } from '../composables/useMarpExport';
+import { renderDeck, buildStandaloneHtml, splitSlides, useMarpExport, addDeckDiagrams } from '../composables/useMarpExport';
+import { hasDeckDiagrams } from '../utils/deck-diagrams';
 
 const props = defineProps<{
   markdown: string;
@@ -29,7 +30,17 @@ const deck = computed(() => {
   const rendered = renderDeck(props.markdown);
   return { ...rendered, css: bundleMarpMathFonts(rendered.css) };
 });
-const srcdoc = computed(() => buildStandaloneHtml({ ...deck.value, html: blockWebImagesInHtml(deck.value.html) }, props.title));
+// Mermaid blocks are drawn once as static SVG (the frame has no scripts); until
+// then, and for a block that cannot be drawn, the code block is shown.
+const drawnDeck = shallowRef<{ source: object; html: string; css: string } | null>(null);
+watch(deck, async (source) => {
+  drawnDeck.value = null;
+  if (!hasDeckDiagrams(source.html)) return;
+  const drawn = await addDeckDiagrams(source);
+  if (deck.value === source && drawn !== source) drawnDeck.value = { source, ...drawn };
+}, { immediate: true });
+const shownDeck = computed(() => (drawnDeck.value && drawnDeck.value.source === deck.value ? drawnDeck.value : deck.value));
+const srcdoc = computed(() => buildStandaloneHtml({ ...shownDeck.value, html: blockWebImagesInHtml(shownDeck.value.html) }, props.title));
 const fallbackCount = computed(() => Math.max(1, splitSlides(props.markdown).length));
 const renderedCount = ref(fallbackCount.value);
 const slideCount = computed(() => Math.max(1, renderedCount.value));
