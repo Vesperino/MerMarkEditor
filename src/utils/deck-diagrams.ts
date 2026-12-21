@@ -82,7 +82,7 @@ export function stripActiveSvgContent(root: ParentNode): void {
       if (!URL_ATTRIBUTES.has(name)) continue;
       const value = normalizeUrl(attr.value);
       const keep = value.startsWith('#')
-        || (tag === 'a' && SAFE_LINK_SCHEME.test(value))
+        || (tag === 'a' && name !== 'ping' && SAFE_LINK_SCHEME.test(value))
         || (isImage && SAFE_DATA_IMAGE.test(value));
       if (!keep) el.removeAttribute(attr.name);
     }
