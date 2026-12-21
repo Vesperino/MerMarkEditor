@@ -54,6 +54,55 @@ async function palette(page: Page, command: string) {
   await page.keyboard.press('Enter');
 }
 
+const linkDeck = (origin: string) => [
+  '---', 'marp: true', '---', '',
+  '# Links deck', '',
+  `<link rel="prefetch" href="${origin}/pf.html">`,
+  `<link rel="prerender" href="${origin}/pr.html">`,
+  `<link rel="preconnect" href="${origin}">`,
+  `<link rel="dns-prefetch" href="//127.0.0.1:${port}">`,
+  `<link rel="stylesheet" href="${origin}/s.css">`, '',
+  '---', '',
+  '# Second slide', '',
+  'still readable',
+  '',
+].join('\n');
+
+async function viewDeck(page: Page, content: string) {
+  await open(page, content);
+  await palette(page, 'Live preview');
+  await page.waitForTimeout(2500);
+  await expect(page.locator('.marp-live').first()).toBeVisible();
+  const live = connections;
+  await palette(page, 'Present as Marp');
+  await expect(page.locator('.marp-frame')).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(3000);
+  const inside = await page.evaluate(() => {
+    const doc = (document.querySelector('.marp-frame') as HTMLIFrameElement).contentDocument!;
+    return {
+      frames: doc.querySelectorAll('iframe, frame, object, embed').length,
+      links: doc.querySelectorAll('link').length,
+      text: doc.body.textContent ?? '',
+      slides: doc.querySelectorAll('svg[data-marpit-svg]').length,
+    };
+  });
+  return { live, inside };
+}
+
+test.describe('link elements in a Marp deck', () => {
+  for (const scheme of ['http', 'https']) {
+    test(`${scheme} addresses: prefetch, prerender and the rest open no connection`, async ({ page }) => {
+      connections = 0;
+      const { live, inside } = await viewDeck(page, linkDeck(`${scheme}://127.0.0.1:${port}`));
+      expect(live).toBe(0);
+      expect(connections).toBe(0);
+      expect(inside.links).toBe(0);
+      expect(inside.slides).toBe(2);
+      expect(inside.text).toContain('still readable');
+    });
+  }
+});
+
 test.describe('embedded frames in a Marp deck', () => {
   for (const scheme of ['http', 'https']) {
     test(`${scheme} addresses: no connection from the live preview or Present`, async ({ page }) => {

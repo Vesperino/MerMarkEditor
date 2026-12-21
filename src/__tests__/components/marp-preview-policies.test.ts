@@ -109,3 +109,48 @@ describe('embedded frames in a deck', () => {
     expect(html).toContain('<embed src="https://example.com/e.pdf"');
   });
 });
+
+describe('link elements in a deck', () => {
+  const LINK_DECK = [
+    '---', 'marp: true', 'math: katex', '---', '',
+    '# first slide', '',
+    '<link rel="prefetch" href="https://example.com/pf">',
+    '<link rel="prerender" href="https://example.com/pr">',
+    '<link rel="preconnect" href="https://example.com">',
+    '<link rel="stylesheet" href="https://example.com/s.css">', '',
+    '---', '',
+    '# second slide', '',
+    '$x^2$', '',
+    '[a plain link](https://example.com/page)', '',
+  ].join('\n');
+
+  it('present dialog: the frame document has no link element, the slides are all there', () => {
+    const wrapper = mount(MarpPreviewDialog, { props: { markdown: LINK_DECK, title: 'deck' }, attachTo: document.body });
+    const srcdoc = wrapper.find('iframe').attributes('srcdoc')!;
+    const doc = new DOMParser().parseFromString(srcdoc, 'text/html');
+    expect(doc.querySelectorAll('link').length).toBe(0);
+    expect(srcdoc).not.toMatch(/example\.com\/(?:pf|pr|s\.css)/);
+    expect(doc.querySelectorAll('svg[data-marpit-svg]').length).toBe(2);
+    expect(doc.body.textContent).toContain('second slide');
+    expect(doc.querySelector('a[href="https://example.com/page"]')).not.toBeNull();
+    wrapper.unmount();
+  });
+
+  it('live preview: no link element reaches the page', () => {
+    const wrapper = mount(MarpLivePreview, { props: { markdown: LINK_DECK }, attachTo: document.body });
+    const root = (wrapper.element as HTMLElement).shadowRoot!;
+    expect(root.querySelectorAll('link').length).toBe(0);
+    expect(root.textContent).toContain('second slide');
+    wrapper.unmount();
+  });
+
+  it('the exported html keeps the deck as written', () => {
+    const html = buildStandaloneHtml(renderDeck(LINK_DECK), 'deck');
+    expect(html).toContain('<link rel="prefetch" href="https://example.com/pf"');
+  });
+
+  it('a deck without link elements has none in the rendered markup, the style or the template', () => {
+    const plain = '---\nmarp: true\nmath: katex\n---\n\n# a\n\n$x^2$\n\n---\n\n# b\n\n:smile: ![w:50](a.png)\n';
+    expect(buildStandaloneHtml(renderDeck(plain), 'deck')).not.toMatch(/<link\b/i);
+  });
+});

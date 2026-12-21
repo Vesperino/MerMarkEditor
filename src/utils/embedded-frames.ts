@@ -1,6 +1,6 @@
 /**
- * Embedding elements (`<iframe>`, `<object>`, `<embed>`, ...) from rendered
- * Markdown content.
+ * Embedding elements (`<iframe>`, `<object>`, `<embed>`, ...) and `<link>`
+ * elements from rendered Markdown content.
  *
  * The app never loads such content: its policy allows frames only from the app
  * itself and `blob:`, and plugins not at all. A browser engine can still start a
@@ -10,11 +10,17 @@
  * app's own address or a `blob:` address is removed as well: a deck has no use
  * for any of them, and an inline document can contain frames of its own.
  *
+ * A `<link>` is taken out the same way, whatever its `rel`: `prefetch` and
+ * `prerender` make the engine send a real request to the address even when the
+ * page policy forbids the load, and a deck gets its styles from the theme, not
+ * from a link. The app's own page and the template around the deck have no
+ * `<link>`, so only content is affected.
+ *
  * The exported `.html` file keeps the deck as written; only the in-app
  * rendering uses these functions.
  */
 
-const EMBEDDING_TAGS = ['iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'portal', 'fencedframe'];
+const EMBEDDING_TAGS = ['iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'portal', 'fencedframe', 'link'];
 const EMBEDDING_SELECTOR = EMBEDDING_TAGS.join(',');
 /** A tag can only come out of the parser if its name follows a literal `<`. */
 const EMBEDDING_TAG_START = new RegExp(`<(?:${EMBEDDING_TAGS.join('|')})`, 'i');

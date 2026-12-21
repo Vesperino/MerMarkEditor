@@ -124,6 +124,12 @@ describe('diagram clean-up rules', () => {
     expect(out).toContain('data:image/png');
   });
 
+  it('drops the ping attribute of a link and keeps the link itself', () => {
+    const out = cleaned(inLabel('<a href="https://example.com/page" ping="https://example.com/track">go</a>'));
+    expect(out).not.toMatch(/ping/i);
+    expect(out).toContain('href="https://example.com/page"');
+  });
+
   it.each(['object', 'embed', 'applet', 'link', 'meta', 'base', 'form', 'input', 'button', 'textarea', 'select', 'iframe', 'audio', 'video', 'portal'])(
     'removes the %s element',
     (tag) => {
