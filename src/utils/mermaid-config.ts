@@ -26,3 +26,34 @@ export const MERMAID_SECURITY_CONFIG = {
   securityLevel: 'strict' as const,
   secure: MERMAID_SECURE_KEYS,
 };
+
+/** The part of the Mermaid object these helpers use. */
+export interface DiagramEngine {
+  initialize(config: Record<string, unknown>): void;
+  mermaidAPI: { reset(): void };
+}
+
+/**
+ * Drops the settings a diagram's own `%%{init}%%` block left behind.
+ *
+ * When such a block is rejected, Mermaid keeps it in its settings and applies
+ * it again on the next `initialize()`, which then fails for every later
+ * diagram until the page is reloaded.
+ */
+export function recoverDiagramEngine(engine: DiagramEngine): void {
+  try {
+    engine.mermaidAPI.reset();
+  } catch {
+    // Nothing more can be done here; the next render reports its own error.
+  }
+}
+
+/** `initialize()` that recovers once from settings left by an earlier failed diagram. */
+export function initializeDiagramEngine(engine: DiagramEngine, config: Record<string, unknown>): void {
+  try {
+    engine.initialize(config);
+  } catch {
+    recoverDiagramEngine(engine);
+    engine.initialize(config);
+  }
+}

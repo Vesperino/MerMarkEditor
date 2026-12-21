@@ -37,6 +37,10 @@ describe('content security policy of the app', () => {
     expect(csp['font-src']).toBe("'self' data: https://fonts.bunny.net");
   });
 
+  it('lets the page connect only to the app, its own blob pictures and the release API', () => {
+    expect(csp['connect-src']).toBe("'self' ipc: http://ipc.localhost https://api.github.com blob:");
+  });
+
   it('lets the app build its first window itself, so it gets the navigation rules', () => {
     expect(conf.app.windows[0].create).toBe(false);
   });

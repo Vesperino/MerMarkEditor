@@ -30,7 +30,7 @@
         "style-src": "'self' 'unsafe-inline' https://fonts.bunny.net",
         "img-src": "'self' data: blob: https: http:",
         "font-src": "'self' data: https://fonts.bunny.net",
-        "connect-src": "'self' ipc: http://ipc.localhost https://api.github.com blob: data:",
+        "connect-src": "'self' ipc: http://ipc.localhost https://api.github.com blob:",
         "worker-src": "'self' blob:",
         "frame-src": "'self' blob:",
         "object-src": "'none'",

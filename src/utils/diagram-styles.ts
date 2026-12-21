@@ -393,6 +393,7 @@ function isScopedSelector(tokens: Token[], a: number, b: number, scopeId: string
     if (depth > 0) continue;
     if (isBlank(t)) {
       const n = nextSignificant(tokens, i, b);
+      i = n - 1; // the whole blank run is handled here; rescanning it is quadratic
       if (n < b) {
         const nt = tokens[n];
         if (nt.type === 'delim' && (nt.value === '+' || nt.value === '~')) {

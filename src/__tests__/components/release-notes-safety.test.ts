@@ -108,6 +108,22 @@ describe('release notes are rendered through an allowlist', () => {
     expect(box.querySelector('iframe')).toBeNull();
   });
 
+  it('expands a raw HTML block placeholder and stays fast on a long run of unfinished ones', () => {
+    const encoded = encodeURIComponent('<p>kept <b>text</b></p>');
+    expect(sanitizeReleaseNotesHtml(`<div data-safe-html-block="${encoded}"></div>`)).toContain('<b>text</b>');
+
+    const unfinished = '<div data-safe-html-block="'.repeat(250);
+    const started = performance.now();
+    sanitizeReleaseNotesHtml(unfinished);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it('drops identifiers so notes cannot take over an id used by the page', () => {
+    const out = sanitizeReleaseNotesHtml('<h2 id="app" class="note">Title</h2><div id="document">x</div>');
+    expect(out).not.toMatch(/\bid=/);
+    expect(out).toContain('class="note"');
+  });
+
   it('does not leave the image rule active for other users of the sanitizer', () => {
     const other = DOMPurify.sanitize('<img src="https://example.com/x.png">');
     sanitizeReleaseNotesHtml('<img src="https://example.com/x.png">');

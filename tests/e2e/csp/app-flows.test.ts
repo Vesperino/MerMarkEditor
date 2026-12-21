@@ -108,3 +108,14 @@ test('the PDF preview is laid out in pages inside its frame', async ({ page }) =
   const frame = page.frameLocator('.pdf-preview-frame');
   await expect(frame.locator('.pagedjs_page')).toHaveCount(2, { timeout: 30_000 });
 });
+
+test('exporting the document to Word runs under the policy', async ({ page }) => {
+  const { getCalls } = await setupTauriMocks(page, { initialFs: { [docPath]: showcase }, binaryFiles: { '/docs/pic.png': [...PNG] }, openFilePath: docPath });
+  await page.goto('/');
+  await expect(page.locator('.editor-pane.active .ProseMirror h1')).toHaveText('Showcase');
+  await page.evaluate(() => { (window as unknown as Record<string, unknown>).__mockDialogSavePath = '/docs/out.docx'; });
+  const written = page.waitForEvent('console', { predicate: message => message.text().includes('plugin:fs|write_file'), timeout: 30_000 });
+  await page.getByRole('button', { name: 'PDF', exact: true }).locator('xpath=following::button[1]').click(); // the icon-only Word export button
+  await written; // the document was built and handed to the file system
+  expect(getCalls().some(call => call.cmd === 'dialogSave')).toBe(true);
+});
