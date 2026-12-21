@@ -48,3 +48,20 @@ describe('Tauri API exposure', () => {
     expect(users).toEqual([]);
   });
 });
+
+describe('window permissions of the front end', () => {
+  const caps = JSON.parse(readFileSync('src-tauri/capabilities/default.json', 'utf8')) as { permissions: Array<string | { identifier: string }> };
+  const ids = caps.permissions.map(p => (typeof p === 'string' ? p : p.identifier));
+
+  it('does not grant what the front end never calls', () => {
+    for (const unused of ['deep-link:default', 'core:window:allow-set-focus', 'core:webview:allow-print', 'core:webview:allow-create-webview-window']) {
+      expect(ids).not.toContain(unused);
+    }
+  });
+
+  it('keeps what the front end does call', () => {
+    for (const used of ['core:window:allow-set-title', 'core:window:allow-set-theme', 'core:window:allow-close', 'core:window:allow-destroy', 'shell:allow-open', 'updater:default', 'process:default']) {
+      expect(ids).toContain(used);
+    }
+  });
+});
