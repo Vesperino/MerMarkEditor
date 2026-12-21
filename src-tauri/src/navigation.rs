@@ -20,6 +20,13 @@ fn same_origin(a: &Url, b: &Url) -> bool {
 /// `true` when `url` is one of the app's own pages. `dev_url` is the dev
 /// server's address and must only be given in debug builds.
 pub fn is_allowed_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
+    is_allowed_navigation_on(url, dev_url, cfg!(any(windows, target_os = "android")))
+}
+
+/// Windows and Android serve the app's pages as `http://<name>.localhost`;
+/// the other platforms use `<name>://localhost`. Only the form of the running
+/// platform is accepted (the app never turns on the `https` form).
+fn is_allowed_navigation_on(url: &Url, dev_url: Option<&Url>, host_form: bool) -> bool {
     if dev_url.is_some_and(|dev| same_origin(url, dev)) {
         return true;
     }
@@ -28,9 +35,9 @@ pub fn is_allowed_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
     }
     let host = url.host_str().unwrap_or("");
     let print_host = format!("{PRINT_SCHEME}.localhost");
-    match url.scheme() {
-        APP_SCHEME | PRINT_SCHEME => host == "localhost",
-        "http" | "https" => host == APP_HOST || host == print_host,
+    match (host_form, url.scheme()) {
+        (true, "http") => host == APP_HOST || host == print_host,
+        (false, APP_SCHEME | PRINT_SCHEME) => host == "localhost",
         _ => false,
     }
 }
@@ -63,17 +70,47 @@ mod tests {
         Url::parse(s).unwrap()
     }
 
+    const HOST_FORM: bool = true;
+    const SCHEME_FORM: bool = false;
+
     #[test]
     fn allows_the_apps_own_pages() {
         for u in [
-            "tauri://localhost/",
-            "tauri://localhost/index.html?file=a%20b.md",
             "http://tauri.localhost/",
-            "https://tauri.localhost/index.html",
-            "mermarkprint://localhost/",
+            "http://tauri.localhost/index.html?file=a%20b.md",
             "http://mermarkprint.localhost/",
         ] {
-            assert!(is_allowed_navigation(&url(u), None), "{u} should be allowed");
+            assert!(is_allowed_navigation_on(&url(u), None, HOST_FORM), "{u} should be allowed on Windows");
+        }
+        for u in [
+            "tauri://localhost/",
+            "tauri://localhost/index.html?file=a%20b.md",
+            "mermarkprint://localhost/",
+        ] {
+            assert!(is_allowed_navigation_on(&url(u), None, SCHEME_FORM), "{u} should be allowed on macOS and Linux");
+        }
+    }
+
+    #[test]
+    fn accepts_only_the_form_of_the_running_platform() {
+        for u in ["tauri://localhost/", "mermarkprint://localhost/"] {
+            assert!(!is_allowed_navigation_on(&url(u), None, HOST_FORM), "{u} should be refused on Windows");
+        }
+        for u in ["http://tauri.localhost/", "http://mermarkprint.localhost/"] {
+            assert!(!is_allowed_navigation_on(&url(u), None, SCHEME_FORM), "{u} should be refused on macOS and Linux");
+        }
+    }
+
+    #[test]
+    fn refuses_the_secure_form_the_app_does_not_serve() {
+        for u in [
+            "https://tauri.localhost/",
+            "https://tauri.localhost/index.html",
+            "https://mermarkprint.localhost/",
+        ] {
+            for host_form in [HOST_FORM, SCHEME_FORM] {
+                assert!(!is_allowed_navigation_on(&url(u), None, host_form), "{u} should be refused");
+            }
         }
     }
 
@@ -96,7 +133,9 @@ mod tests {
             "ftp://tauri.localhost/",
             "mermark://open",
         ] {
-            assert!(!is_allowed_navigation(&url(u), None), "{u} should be refused");
+            for host_form in [HOST_FORM, SCHEME_FORM] {
+                assert!(!is_allowed_navigation_on(&url(u), None, host_form), "{u} should be refused");
+            }
         }
     }
 
@@ -108,6 +147,7 @@ mod tests {
         assert!(!is_allowed_navigation(&url("http://localhost:1421/"), Some(&dev)));
         assert!(!is_allowed_navigation(&url("https://localhost:1420/"), Some(&dev)));
         assert!(!is_allowed_navigation(&url("http://localhost:1420/"), None));
-        assert!(is_allowed_navigation(&url("tauri://localhost/"), Some(&dev)));
+        assert!(is_allowed_navigation_on(&url("tauri://localhost/"), Some(&dev), SCHEME_FORM));
+        assert!(is_allowed_navigation_on(&url("http://tauri.localhost/"), Some(&dev), HOST_FORM));
     }
 }
