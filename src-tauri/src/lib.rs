@@ -141,9 +141,22 @@ async fn focus_window_with_file(
 }
 
 // Dedicated window that renders the print-ready document for native printing.
-const PRINT_WINDOW_LABEL: &str = "window-print";
+// The label must not match any window pattern in `capabilities/`: the page only
+// needs to be laid out and printed, so it gets no access to the app's commands.
+const PRINT_WINDOW_LABEL: &str = "print-document";
 // Custom URI scheme that serves the print-ready HTML from memory.
 const PRINT_SCHEME: &str = "mermarkprint";
+// What the print page may load: its own inline styles, and pictures and fonts
+// that are embedded or fetched by address. No scripts, frames or connections.
+const PRINT_PAGE_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data: https: http:; font-src data:; base-uri 'none'; form-action 'none'";
+
+fn print_page_response(html: String) -> tauri::http::Response<Vec<u8>> {
+    tauri::http::Response::builder()
+        .header("Content-Type", "text/html; charset=utf-8")
+        .header("Content-Security-Policy", PRINT_PAGE_CSP)
+        .body(html.into_bytes())
+        .unwrap()
+}
 
 fn file_open_window(app: &tauri::AppHandle, closing_label: Option<&str>) -> Option<tauri::WebviewWindow> {
     // Keep the destination stable even when the app gains or loses focus.
@@ -1146,10 +1159,7 @@ pub fn run() {
                 .unwrap()
                 .clone()
                 .unwrap_or_default();
-            tauri::http::Response::builder()
-                .header("Content-Type", "text/html; charset=utf-8")
-                .body(html.into_bytes())
-                .unwrap()
+            print_page_response(html)
         })
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
@@ -1318,6 +1328,57 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn print_page_is_served_with_a_policy_that_allows_no_scripts() {
+        let response = print_page_response("<p>x</p>".to_string());
+        let policy = response
+            .headers()
+            .get("Content-Security-Policy")
+            .expect("the print page carries a policy")
+            .to_str()
+            .unwrap();
+        assert_eq!(policy, PRINT_PAGE_CSP);
+        assert!(policy.starts_with("default-src 'none'"));
+        assert!(!policy.contains("script-src"));
+        assert!(!policy.contains("unsafe-eval"));
+        assert_eq!(response.body().as_slice(), b"<p>x</p>");
+    }
+
+    // `*` in a window pattern matches any run of characters.
+    fn window_pattern_matches(pattern: &str, label: &str) -> bool {
+        match pattern.split_once('*') {
+            None => pattern == label,
+            Some((head, tail)) => {
+                label.len() >= head.len() + tail.len() && label.starts_with(head) && label.ends_with(tail)
+            }
+        }
+    }
+
+    #[test]
+    fn print_window_label_matches_no_capability() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let capability: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            for pattern in capability["windows"].as_array().into_iter().flatten().filter_map(|p| p.as_str()) {
+                checked += 1;
+                assert!(
+                    !window_pattern_matches(pattern, PRINT_WINDOW_LABEL),
+                    "{} would give the print window the permissions of {}",
+                    pattern,
+                    path.display()
+                );
+            }
+        }
+        assert!(checked > 0, "no window patterns were read");
+        assert!(window_pattern_matches("window-*", "window-3"));
+        assert!(!window_pattern_matches("window-*", PRINT_WINDOW_LABEL));
+    }
 
     #[test]
     fn open_file_window_order_is_numeric() {
