@@ -2465,6 +2465,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
       :portable="!!portableBuild"
       @close="closeUpdateDialog"
       @update="downloadAndInstallUpdate"
+      @link-click="handleLinkClick"
     />
 
     <!-- Save Confirmation Dialog (Window Close) -->
@@ -2581,6 +2582,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
       v-if="showWhatsNewModal"
       @close="showWhatsNewModal = false"
       @open-changelog="handleOpenChangelog"
+      @link-click="handleLinkClick"
     />
 
     <!-- Changelog Modal -->
@@ -2588,6 +2590,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
       v-if="showChangelogModal"
       :initial-version="changelogInitialVersion ?? undefined"
       @close="showChangelogModal = false"
+      @link-click="handleLinkClick"
     />
 
     <!-- Pre-Save Conflict Modal (file changed on disk since last load/save) -->

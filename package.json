@@ -77,6 +77,7 @@
     "@tiptap/vue-3": "^3.32.0",
     "diff": "^8.0.3",
     "docx": "^9.6.1",
+    "dompurify": "^3.4.17",
     "github-slugger": "^2.0.0",
     "katex": "^0.18.4",
     "lowlight": "^3.3.0",
