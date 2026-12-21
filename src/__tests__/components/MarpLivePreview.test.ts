@@ -53,6 +53,43 @@ describe('Marp live preview with web images switched off', () => {
     expect(imgs[0].getAttribute('src')).toBe(WEB_IMAGE_MARKDOWN_PLACEHOLDER);
     expect(Array.from(shadow.querySelectorAll('section')).map(s => s.textContent).join('')).not.toContain('<');
   });
+
+  it.each([
+    ['closing bracket', 'a]b'],
+    ['opening bracket', 'a[b'],
+    ['backslash', 'a\\b'],
+    ['backslash before a bracket', 'a\\]b'],
+    ['newline', 'a\nb'],
+    ['numeric reference to a bracket', 'a&#93;(https://example.test/x.png)'],
+    ['named reference to a bracket', 'a&rsqb;(https://example.test/x.png)'],
+    ['named reference to a backslash', 'a&bsol;]b'],
+    ['fragment closing the image early', 'bg](https://example.test/x.png'],
+  ])('keeps a web address out of the preview when the alt text has %s', async (_name, alt) => {
+    const markdown = await inlineMarkdownImages(`# S\n\n<img src="http://example.test/raw.png" alt="${alt}">\n`);
+    const shadow = shadowOf(markdown);
+    const body = shadow.querySelector('.deck') as HTMLElement;
+    // An alt text that starts with "bg" makes Marp draw the image as a slide
+    // background, so the frame is either an <img> or a background-image style.
+    const frames = Array.from(body.querySelectorAll('*')).filter(el =>
+      (el.tagName === 'IMG' && el.getAttribute('src') === WEB_IMAGE_MARKDOWN_PLACEHOLDER)
+      || (el.getAttribute('style') ?? '').includes(WEB_IMAGE_MARKDOWN_PLACEHOLDER));
+    expect(frames).toHaveLength(1);
+    expect(body.querySelectorAll('img[src]:not([src^="data:image/png"])')).toHaveLength(0);
+
+    const refs = Array.from(body.querySelectorAll('*')).flatMap(el =>
+      ['src', 'srcset', 'poster', 'style', 'data-original-src'].map(a => el.getAttribute(a) ?? ''));
+    expect(refs.filter(v => /https?:|\/\/example\.test/i.test(v))).toEqual([]);
+    // The alt text itself may stay visible as a caption (even as a plain link); nothing is loaded from it.
+  });
+
+  it('loads nothing when the alt text carries a complete Markdown image', async () => {
+    const alt = 'x](https://example.test/x.png) ![y](https://example.test/y.png';
+    const shadow = shadowOf(await inlineMarkdownImages(`# S\n\n<img src="http://example.test/raw.png" alt="${alt}">\n`));
+    const body = shadow.querySelector('.deck') as HTMLElement;
+    const refs = Array.from(body.querySelectorAll('*')).flatMap(el =>
+      ['src', 'srcset', 'poster', 'style'].map(a => el.getAttribute(a) ?? ''));
+    expect(refs.filter(v => /https?:|\/\/example\.test/i.test(v))).toEqual([]);
+  });
 });
 
 describe('the same deck with web images switched on or exported', () => {
