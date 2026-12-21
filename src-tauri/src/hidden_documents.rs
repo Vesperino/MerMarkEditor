@@ -259,7 +259,9 @@ fn persist(temporary: tempfile::NamedTempFile, path: &Path, replace: bool) -> io
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::{symlink, PermissionsExt};
+    use std::os::unix::fs::symlink;
+    #[cfg(target_os = "macos")]
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn atomic_save_replaces_only_the_document() {
