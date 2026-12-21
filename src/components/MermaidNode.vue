@@ -2,7 +2,7 @@
 import { NodeViewWrapper } from "@tiptap/vue-3";
 import { ref, watch, onMounted, onUnmounted, computed, nextTick } from "vue";
 import mermaid from "mermaid";
-import { MERMAID_SECURITY_CONFIG } from "../utils/mermaid-config";
+import { MERMAID_SECURITY_CONFIG, initializeDiagramEngine, recoverDiagramEngine } from "../utils/mermaid-config";
 import { setDiagramSvg } from "../utils/diagram-styles";
 import { DIAGRAM_LINK_EVENT, linkHrefFromTarget } from "../utils/diagram-links";
 import elkLayouts from "@mermaid-js/layout-elk";
@@ -271,7 +271,7 @@ const renderPreview = async () => {
 
   ensureElkLayoutLoaders();
 
-  mermaid.initialize({
+  initializeDiagramEngine(mermaid, {
     startOnLoad: false,
     theme: "base",
     ...MERMAID_SECURITY_CONFIG,
@@ -322,6 +322,7 @@ const renderPreview = async () => {
     await fixMermaidViewBox(previewContainerRef.value);
     if (isDark.value) repaintMermaidDark(previewContainerRef.value);
   } catch (e: unknown) {
+    recoverDiagramEngine(mermaid);
     previewError.value = e instanceof Error ? e.message : t.value.diagramError;
     previewContainerRef.value.innerHTML = "";
   }
@@ -459,7 +460,7 @@ const renderMermaid = async () => {
 
   ensureElkLayoutLoaders();
 
-  mermaid.initialize({
+  initializeDiagramEngine(mermaid, {
     startOnLoad: false,
     theme: "base",
     ...MERMAID_SECURITY_CONFIG,
@@ -514,6 +515,7 @@ const renderMermaid = async () => {
     await fixMermaidViewBox(containerRef.value);
     if (isDark.value) repaintMermaidDark(containerRef.value);
   } catch (e: unknown) {
+    recoverDiagramEngine(mermaid);
     error.value = e instanceof Error ? e.message : t.value.diagramError;
     if (containerRef.value) containerRef.value.innerHTML = "";
   }
