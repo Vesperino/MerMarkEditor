@@ -1,8 +1,9 @@
+import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const conf = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')) as {
-  app: { windows: Array<{ create?: boolean }>; security: { csp: Record<string, string> | null; dangerousDisableAssetCspModification?: string[] } };
+  app: { withGlobalTauri?: boolean; windows: Array<{ create?: boolean }>; security: { csp: Record<string, string> | null; dangerousDisableAssetCspModification?: string[] } };
 };
 const csp = conf.app.security.csp ?? {};
 
@@ -33,5 +34,17 @@ describe('content security policy of the app', () => {
 
   it('lets the app build its first window itself, so it gets the navigation rules', () => {
     expect(conf.app.windows[0].create).toBe(false);
+  });
+});
+
+describe('Tauri API exposure', () => {
+  it('is not global: page scripts have no window.__TAURI__', () => {
+    expect(conf.app.withGlobalTauri).toBe(false);
+  });
+
+  it('is not relied on by the front end', () => {
+    const files = execSync('git ls-files src index.html', { encoding: 'utf8' }).split(/\r?\n/).filter(f => /\.(ts|vue|html)$/.test(f) && !f.includes('__tests__'));
+    const users = files.filter(f => /\b__TAURI__\b/.test(readFileSync(f, 'utf8')));
+    expect(users).toEqual([]);
   });
 });
