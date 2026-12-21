@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { readTextFile, writeTextFile, rename, remove, stat, exists } from '@tauri-apps/plugin-fs';
-import { isMacPlatform } from './platform';
+import { usesScopedSave } from './hidden-documents';
 
 /**
  * Unpredictable sibling name `<name>.<random>.<suffix>`: a temp file never
@@ -51,8 +51,8 @@ export async function atomicWriteText(filePath: string, content: string): Promis
   }
 }
 
-/** Like `atomicWriteText`, but lets the macOS scoped-document save handle the file first. */
+/** Like `atomicWriteText`, but lets the application's own save handle documents the plain file rule does not cover. */
 export async function writeDocumentAtomically(filePath: string, content: string): Promise<void> {
-  if (isMacPlatform() && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
+  if (usesScopedSave(filePath) && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
   await atomicWriteText(filePath, content);
 }

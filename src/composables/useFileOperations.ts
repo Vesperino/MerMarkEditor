@@ -7,7 +7,7 @@ import { markdownToHtml, generateSlug } from '../utils/markdown-converter';
 import { captureMarkdownSave, matchesMarkdownSave, type MarkdownContent, type MarkdownSaveSnapshot } from '../utils/markdown-save';
 import { isImageFile, toForwardSlashes } from '../utils/image-file-utils';
 import { resolveImageLink } from '../utils/image-resolver';
-import { isMacPlatform } from '../utils/platform';
+import { rememberHiddenDocument, usesScopedSave } from '../utils/hidden-documents';
 import { aiCommands } from '../services/aiCommands';
 import type { Tab, TabImage } from './useTabs';
 import { EMPTY_TAB_CONTENT, DEFAULT_FILE_NAME, DOM_SELECTORS, LARGE_FILE_CHAR_THRESHOLD } from '../constants';
@@ -164,6 +164,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     }
 
     const fileContent = await readTextFile(filePath);
+    await rememberHiddenDocument(filePath);
     const isLarge = fileContent.length > LARGE_FILE_CHAR_THRESHOLD;
     const htmlContent = isLarge ? '' : markdownToHtml(fileContent);
     const fileName = extractFileName(filePath);
@@ -245,7 +246,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
   const atomicWriteFile = async (filePath: string, content: string): Promise<void> => {
     try {
       markSaveStart?.(filePath);
-      if (isMacPlatform() && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
+      if (usesScopedSave(filePath) && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
       await atomicWriteText(filePath, content);
     } finally {
       markSaveEnd?.(filePath, content);
@@ -292,6 +293,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     }
 
     await atomicWriteFile(filePath, markdown);
+    await rememberHiddenDocument(filePath);
 
     // Keep the captured tab object across awaits: indices and active panes can
     // change during a dialog/write, including when tabs are pinned or closed.

@@ -16,6 +16,7 @@ const mockSaveDialog = vi.fn();
 const mockOpenShell = vi.fn();
 const mockInvoke = vi.fn();
 const mockIsMacPlatform = vi.fn();
+const mockIsLinuxPlatform = vi.fn(() => false);
 const mockGetCurrentWindow = vi.fn(() => ({
   isMaximized: vi.fn(async () => false),
   maximize: vi.fn(async () => {}),
@@ -50,6 +51,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.mock('../../utils/platform', async importOriginal => ({
   ...(await importOriginal<typeof import('../../utils/platform')>()),
   isMacPlatform: () => mockIsMacPlatform(),
+  isLinuxPlatform: () => mockIsLinuxPlatform(),
 }));
 
 // Spread the real module so `generateSlug` stays the genuine implementation —
@@ -151,6 +153,7 @@ describe('useFileOperations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockIsMacPlatform.mockReturnValue(false);
+    mockIsLinuxPlatform.mockReturnValue(false);
     mockInvoke.mockResolvedValue(false);
     mockWriteTextFile.mockResolvedValue(undefined);
     mockRename.mockResolvedValue(undefined);
@@ -207,6 +210,31 @@ describe('useFileOperations', () => {
       expect(mockWriteTextFile).not.toHaveBeenCalled();
       expect(markSaveEnd).toHaveBeenCalledWith(filePath, 'md:<p>hello</p>');
       expect(tabs.value[0].hasChanges).toBe(false);
+    });
+
+    it('on Linux a hidden document is saved by the application and its access is kept', async () => {
+      mockIsLinuxPlatform.mockReturnValue(true);
+      mockInvoke.mockResolvedValue(true);
+      const filePath = '/home/u/.notes/file.md';
+      const { options, tabs } = makeOptions({ filePath });
+
+      await useFileOperations(options).saveFile();
+
+      expect(mockInvoke).toHaveBeenCalledWith('save_scoped_document', { filePath, content: 'md:<p>hello</p>' });
+      expect(mockInvoke).toHaveBeenCalledWith('remember_hidden_document', { filePath });
+      expect(mockWriteTextFile).not.toHaveBeenCalled();
+      expect(tabs.value[0].hasChanges).toBe(false);
+    });
+
+    it('on Linux a visible document keeps the file-system save', async () => {
+      mockIsLinuxPlatform.mockReturnValue(true);
+      mockReadTextFile.mockImplementation(async (path: string) => (path.endsWith('.tmp') ? 'md:<p>hello</p>' : '# hello'));
+      const { options } = makeOptions({ filePath: '/home/u/notes/file.md' });
+
+      await useFileOperations(options).saveFile();
+
+      expect(mockInvoke).not.toHaveBeenCalledWith('save_scoped_document', expect.anything());
+      expect(mockWriteTextFile).toHaveBeenCalled();
     });
 
     it('keeps the tab dirty and leaves the sibling alone when native save fails', async () => {
