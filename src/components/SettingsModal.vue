@@ -35,6 +35,7 @@ const {
   setCustomMermaidFormat,
   setSpellcheck,
   setGitBarEnabled,
+  setLoadWebImages,
   setExpandTabs,
   setShowLineNumbers,
   setEditorMargin,
@@ -990,6 +991,31 @@ onUnmounted(() => {
               </div>
             </div>
             <p class="git-bar-hint">{{ t.gitBarSettingHint }} {{ t.gitBarSettingTrust }}</p>
+
+            <div class="setting-row">
+              <label class="setting-label">{{ t.webImagesSetting }}</label>
+              <div class="setting-control">
+                <div class="toggle-group">
+                  <button
+                    class="toggle-option"
+                    :class="{ active: !settings.loadWebImages }"
+                    data-testid="web-images-off"
+                    @click="setLoadWebImages(false)"
+                  >
+                    {{ t.off }}
+                  </button>
+                  <button
+                    class="toggle-option"
+                    :class="{ active: settings.loadWebImages }"
+                    data-testid="web-images-on"
+                    @click="setLoadWebImages(true)"
+                  >
+                    {{ t.on }}
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p class="git-bar-hint">{{ t.webImagesSettingHint }}</p>
 
           </div>
 

@@ -1,3 +1,4 @@
+import { blockWebImagesInMarkdown, isWebImageUrl } from './web-images';
 import { readFile, stat } from '@tauri-apps/plugin-fs';
 import { isImageFile } from './image-file-utils';
 import type { TabImage } from '../composables/useTabs';
@@ -174,9 +175,16 @@ async function fileToDataUri(absolutePath: string): Promise<string> {
  * Inlines local image references in a markdown string as base64 data URIs.
  * Used for Marp export/preview where the rendered HTML lives in a sandboxed
  * iframe (srcdoc) with no base URL, so relative/local paths can't be fetched.
- * Remote (http/https), data: and blob: sources are left untouched.
+ * Remote (http/https), data: and blob: sources are left untouched, except that
+ * http/https images become a placeholder while web images are switched off,
+ * unless `keepWebImages` is set (used for files the user exports).
  */
-export async function inlineMarkdownImages(markdown: string, baseDir?: string): Promise<string> {
+export async function inlineMarkdownImages(
+  markdown: string,
+  baseDir?: string,
+  options: { keepWebImages?: boolean } = {},
+): Promise<string> {
+  const applyPolicy = options.keepWebImages ? (md: string) => md : blockWebImagesInMarkdown;
   const imageRe = /!\[([^\]]*)\]\(\s*([^)\s]+)((?:\s+"[^"]*")?)\s*\)/g;
   const matches = [...markdown.matchAll(imageRe)];
   const replacements = new Map<string, string>();
@@ -185,7 +193,7 @@ export async function inlineMarkdownImages(markdown: string, baseDir?: string): 
     matches.map(async (m) => {
       const src = m[2];
       if (replacements.has(src)) return;
-      if (/^(data:|blob:|https?:)/i.test(src)) return;
+      if (/^(data:|blob:|https?:)/i.test(src) || isWebImageUrl(src)) return;
       if (isNetworkImagePath(src)) return;
 
       const isAbsolute = /^[a-zA-Z]:/.test(src) || src.startsWith('/');
@@ -200,11 +208,13 @@ export async function inlineMarkdownImages(markdown: string, baseDir?: string): 
     })
   );
 
-  if (replacements.size === 0) return markdown;
-  return markdown.replace(imageRe, (full, alt, src, title) => {
-    const uri = replacements.get(src);
-    return uri ? `![${alt}](${uri}${title})` : full;
-  });
+  if (replacements.size === 0) return applyPolicy(markdown);
+  return applyPolicy(
+    markdown.replace(imageRe, (full, alt, src, title) => {
+      const uri = replacements.get(src);
+      return uri ? `![${alt}](${uri}${title})` : full;
+    }),
+  );
 }
 
 // Cache to avoid re-reading same files

@@ -26,6 +26,13 @@ const Image = TiptapImage.extend({
       },
     };
   },
+  parseHTML() {
+    return [
+      ...(this.parent?.() ?? []),
+      // Placeholder for a web image that is not loaded: the real address lives in data-original-src.
+      { tag: 'img[src^="data:image/svg+xml"][data-original-src]' },
+    ];
+  },
   addAttributes() {
     return {
       ...this.parent?.(),

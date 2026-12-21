@@ -554,6 +554,8 @@ export interface Translations {
   workspaceConfirmDelete: (name: string) => string;
 
   // Git bar (opt-in, manual)
+  webImagesSetting: string;
+  webImagesSettingHint: string;
   gitBarSetting: string;
   gitBarSettingHint: string;
   gitBarSettingTrust: string;

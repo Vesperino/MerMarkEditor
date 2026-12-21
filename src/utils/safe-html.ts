@@ -1,6 +1,8 @@
 const SAFE_TAGS = new Set(['p', 'strong', 'em', 'br', 'a', 'img', 'details', 'summary']);
 const DROP_WITH_CONTENT = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math']);
 
+import { blockWebImageElement } from './web-images';
+
 const safeUrl = (value: string): boolean => {
   const normalized = value.trim().replace(/[\u0000-\u0020]+/g, '');
   const scheme = normalized.match(/^([a-z][a-z\d+.-]*):/i)?.[1]?.toLowerCase();
@@ -154,6 +156,7 @@ const copySafeAttributes = (source: Element, target: Element, tag: string) => {
       if (value && /^\d{1,5}$/.test(value)) target.setAttribute(name, value);
     }
     target.classList.add('editor-image', 'safe-html-image');
+    blockWebImageElement(target);
   }
 };
 

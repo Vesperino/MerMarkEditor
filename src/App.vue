@@ -598,6 +598,7 @@ function openPdfDialog() {
 // ============ Marp Presentation ============
 const showMarpDialog = ref(false);
 const marpMarkdown = ref('');
+const marpExportMarkdown = ref('');
 const marpTitle = ref('deck');
 
 async function openMarpDialog() {
@@ -617,6 +618,8 @@ async function openMarpDialog() {
   // iframe (srcdoc) with no base URL, so relative/local paths won't load.
   const baseDir = tab?.filePath ? getDirectoryFromFilePath(tab.filePath) : undefined;
   marpMarkdown.value = await inlineMarkdownImages(raw, baseDir);
+  // Exported decks keep the original image addresses whatever the web-image setting is.
+  marpExportMarkdown.value = await inlineMarkdownImages(raw, baseDir, { keepWebImages: true });
   showMarpDialog.value = true;
 }
 
@@ -2437,6 +2440,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
     <MarpPreviewDialog
       v-if="showMarpDialog"
       :markdown="marpMarkdown"
+      :export-markdown="marpExportMarkdown"
       :title="marpTitle"
       @close="showMarpDialog = false"
     />

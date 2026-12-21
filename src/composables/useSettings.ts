@@ -5,6 +5,7 @@ import type { TokenModelId } from '../services/tokenCounter';
 import { TOKEN_MODELS } from '../services/tokenCounter';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { DEFAULT_SORT_MODE, migrateSortMode, type WorkspaceSortMode } from '../utils/workspace-sort';
+import { setWebImagesEnabled } from '../utils/web-images';
 import { DEFAULT_MERMAID_DELIMITERS, setCurrentMermaidDelimiters } from '../utils/mermaid-delimiters';
 import {
   BUILTIN_MERMAID_FORMATS,
@@ -164,6 +165,8 @@ export interface AppSettings {
   spellcheck: boolean;
   /** Show the Git bar (branch, Sync, Commit, Push) in the workspace sidebar. Off by default. */
   gitBarEnabled: boolean;
+  /** Fetch http/https images shown in documents. When off, a placeholder with the address is shown. */
+  loadWebImages: boolean;
   expandTabs: boolean;
   showLineNumbers: boolean;
   editorMargin: EditorMargin;
@@ -401,6 +404,7 @@ function getDefaultSettings(): AppSettings {
     editorLineHeight: 1.6,
     spellcheck: false,
     gitBarEnabled: false,
+    loadWebImages: true,
     expandTabs: false,
     showLineNumbers: false,
     editorMargin: 'small',
@@ -454,6 +458,9 @@ function saveSettings(settings: AppSettings): void {
 
 // Singleton state
 const settings = ref<AppSettings>(loadSettings());
+
+// Keep the web-image policy in step with the setting (also applies the loaded value)
+watch(() => settings.value.loadWebImages, (v) => setWebImagesEnabled(v !== false), { immediate: true });
 
 // Auto-save settings when they change
 watch(settings, (newSettings) => {
@@ -615,6 +622,10 @@ export function useSettings() {
     settings.value.gitBarEnabled = value;
   };
 
+  const setLoadWebImages = (value: boolean) => {
+    settings.value.loadWebImages = value;
+  };
+
   const setExpandTabs = (value: boolean) => {
     settings.value.expandTabs = value;
   };
@@ -750,6 +761,7 @@ export function useSettings() {
     setEditorLineHeight,
     setSpellcheck,
     setGitBarEnabled,
+    setLoadWebImages,
     setExpandTabs,
     setShowLineNumbers,
     setEditorMargin,
