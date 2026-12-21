@@ -3,6 +3,16 @@ import { isImageFile } from './image-file-utils';
 import type { TabImage } from '../composables/useTabs';
 
 /**
+ * True for an image path that names a location on another computer: it starts
+ * with two path separators of either kind (after trimming). Such paths are never
+ * read for a document's images. Relative paths are unaffected, including those of
+ * a document that itself lives on a network share.
+ */
+export function isNetworkImagePath(src: string): boolean {
+  return src.trim().replace(/\\/g, '/').startsWith('//');
+}
+
+/**
  * Resolves a relative image path to an absolute file path.
  */
 function resolveToAbsolutePath(src: string, baseDir: string): string {
@@ -41,6 +51,8 @@ export function resolveImageLink(href: string, documentPath?: string | null): Ta
     // A literal percent sign is valid in a filename.
   }
   if (!isImageFile(path)) return null;
+  // Still an image link, but one that is never read: it opens as an unresolved image.
+  if (isNetworkImagePath(href) || isNetworkImagePath(path)) return { src: '', localFile: true };
   const baseDir = documentPath ? getDirectoryFromFilePath(documentPath) : '';
   const absolute = /^(?:[a-z]:[/\\]|[/\\])/i.test(path);
   return { src: absolute || baseDir ? resolveToAbsolutePath(path, baseDir) : '', localFile: true };
@@ -157,6 +169,7 @@ export async function inlineMarkdownImages(markdown: string, baseDir?: string): 
       const src = m[2];
       if (replacements.has(src)) return;
       if (/^(data:|blob:|https?:)/i.test(src)) return;
+      if (isNetworkImagePath(src)) return;
 
       const isAbsolute = /^[a-zA-Z]:/.test(src) || src.startsWith('/');
       if (!isAbsolute && !baseDir) return;
@@ -196,6 +209,8 @@ export async function resolveEditorImages(container: Element, baseDir?: string):
     if (/^(blob:|data:|https?:)/i.test(src)) return;
     // Skip empty src
     if (!src) return;
+    // Never read a path on another computer; the image stays unresolved.
+    if (isNetworkImagePath(src)) return;
 
     const isAbsolute = /^[a-zA-Z]:/.test(src) || src.startsWith('/');
     // Skip relative paths when we don't have a baseDir
