@@ -25,6 +25,10 @@
       "allow": [{ "path": "**" }]
     },
     {
+      "identifier": "fs:allow-lstat",
+      "allow": [{ "path": "**" }]
+    },
+    {
       "identifier": "fs:allow-write-text-file",
       "allow": [{ "path": "**" }]
     },
