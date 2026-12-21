@@ -17,6 +17,13 @@ fn same_origin(a: &Url, b: &Url) -> bool {
         && a.port_or_known_default() == b.port_or_known_default()
 }
 
+/// What the webview reports for the document of an `<iframe srcdoc>`. WebKit
+/// asks the navigation handler about it too, because the handler is called for
+/// frames as well as for the window. Such a document has no address of its own:
+/// it is the text the page itself put in the attribute, it inherits the page's
+/// security policy and it cannot be loaded from outside.
+const SRCDOC_URL: &str = "about:srcdoc";
+
 /// `true` when `url` is one of the app's own pages. `dev_url` is the dev
 /// server's address and must only be given in debug builds.
 pub fn is_allowed_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
@@ -27,6 +34,9 @@ pub fn is_allowed_navigation(url: &Url, dev_url: Option<&Url>) -> bool {
 /// the other platforms use `<name>://localhost`. Only the form of the running
 /// platform is accepted (the app never turns on the `https` form).
 fn is_allowed_navigation_on(url: &Url, dev_url: Option<&Url>, host_form: bool) -> bool {
+    if url.as_str() == SRCDOC_URL {
+        return true;
+    }
     if dev_url.is_some_and(|dev| same_origin(url, dev)) {
         return true;
     }
@@ -88,6 +98,37 @@ mod tests {
             "mermarkprint://localhost/",
         ] {
             assert!(is_allowed_navigation_on(&url(u), None, SCHEME_FORM), "{u} should be allowed on macOS and Linux");
+        }
+    }
+
+    #[test]
+    fn allows_the_document_of_an_inline_frame() {
+        let dev = url("http://localhost:1420");
+        for host_form in [HOST_FORM, SCHEME_FORM] {
+            assert!(is_allowed_navigation_on(&url("about:srcdoc"), None, host_form));
+            assert!(is_allowed_navigation_on(&url("about:srcdoc"), Some(&dev), host_form));
+        }
+    }
+
+    #[test]
+    fn refuses_other_documents_that_have_no_address_of_their_own() {
+        for u in [
+            "about:blank",
+            "about:srcdoc#x",
+            "about:srcdoc?x",
+            "about:srcdoc/x",
+            "about:srcdocs",
+            "about:config",
+            "blob:tauri://localhost/5f1c1c0a-2f6b-4a1e-9a55-0d6a1a9c2b11",
+            "blob:mermarkprint://localhost/5f1c1c0a-2f6b-4a1e-9a55-0d6a1a9c2b11",
+            "blob:https://example.com/5f1c1c0a-2f6b-4a1e-9a55-0d6a1a9c2b11",
+            "blob:null/5f1c1c0a-2f6b-4a1e-9a55-0d6a1a9c2b11",
+            "data:text/html;base64,PHA+eDwvcD4=",
+            "javascript:void(0)",
+        ] {
+            for host_form in [HOST_FORM, SCHEME_FORM] {
+                assert!(!is_allowed_navigation_on(&url(u), None, host_form), "{u} should be refused");
+            }
         }
     }
 
