@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { Marp } from '@marp-team/marp-core';
 import {
   isWebImageUrl, blockWebImagesInHtml, blockWebImagesInMarkdown, setWebImagesEnabled,
   enforceWebImagePolicy, decodeCharacterReferences, WEB_IMAGE_POLICY,
@@ -68,7 +69,7 @@ describe('policy while web images are off', () => {
     const out = blockWebImagesInMarkdown(md);
     expect(out).not.toMatch(/h\.test\/\d/);
     expect(out).toContain('[link]: https://h.test/page');
-    expect(out).toContain('![b](data:image/svg+xml');
+    expect(out).toContain('![b](data:image/png;base64,');
   });
 
   it('adds one document policy that allows only same-origin, data and blob images and no plugin content', () => {
@@ -89,5 +90,26 @@ describe('policy while web images are on', () => {
     const html = '<img src="https://h.test/1.png">';
     expect(blockWebImagesInHtml(html)).toBe(html);
     expect(blockWebImagesInMarkdown('![a](//h.test/1.png)')).toBe('![a](//h.test/1.png)');
+  });
+});
+
+describe('Markdown placeholder in a rendered Marp deck', () => {
+  beforeEach(() => setWebImagesEnabled(false));
+  afterEach(() => setWebImagesEnabled(true));
+
+  const render = (md: string, options: ConstructorParameters<typeof Marp>[0] = {}) =>
+    new Marp(options).render(blockWebImagesInMarkdown(md)).html;
+
+  it.each([{ html: false }, {}])('is an image, not text, and no web address remains (%j)', (options) => {
+    const html = render(['---', 'marp: true', '---', '', '# T', '', '![a](https://h.test/1.png)', '', '![w:100](//h.test/2.png "t")', '', '![d][r]', '', '[r]: https://h.test/3.png'].join('\n'), options);
+    expect(html).not.toContain('![');
+    expect(html).not.toContain('h.test');
+    expect((html.match(/<img[^>]+src="data:image\/png;base64,/g) ?? []).length).toBe(3);
+  });
+
+  it('turns a background image into a neutral background, without raw text', () => {
+    const html = render(['---', 'marp: true', '---', '', '![bg](https://h.test/bg.png)', '', 'x'].join('\n'));
+    expect(html).not.toContain('![');
+    expect(html).not.toContain('h.test');
   });
 });

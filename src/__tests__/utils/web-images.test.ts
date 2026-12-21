@@ -70,7 +70,7 @@ describe('web images switched off', () => {
   it('covers the Marp preview markdown', async () => {
     const out = await inlineMarkdownImages(`# s\n\n![x](${URL1})\n`, undefined);
     expect(out).not.toContain('https://example.test');
-    expect(out).toContain('data:image/svg+xml');
+    expect(out).toContain('data:image/png;base64,');
   });
 
   it('is idempotent', () => {

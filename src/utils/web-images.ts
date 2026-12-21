@@ -121,6 +121,13 @@ export function webImagePlaceholderSrc(url: string): string {
   return `data:image/svg+xml;charset=utf-8,${encoded}`;
 }
 
+/**
+ * Placeholder for the Markdown level: a small static PNG (a plain frame). The
+ * Markdown renderer only accepts gif/png/jpeg/webp data addresses in images, so
+ * the SVG placeholder used for HTML would be shown as plain text there.
+ */
+export const WEB_IMAGE_MARKDOWN_PLACEHOLDER = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAAAwCAIAAAAZy+Y5AAAAb0lEQVR42u3RQQ0AIBADwfOvgR8CEAfhfegok2wNdGrMpeDqbZ+ryAADFmABFmABFmABBizAAizAAizAAgzYF4AFWIAFWIAFWIABC7AAC7AAC7AAAxZgARZgARZgAQYMGLAAC7AAC7AAC/BfwAquAZ4HaklYZybVAAAAAElFTkSuQmCC';
+
 /** True when a srcset value lists at least one web candidate. */
 const srcsetHasWebCandidate = (srcset: string): boolean =>
   srcset.split(',').some(candidate => isWebImageUrl(candidate.trim().split(/\s+/)[0]));
@@ -170,21 +177,21 @@ const MD_REF_IMAGE_RE = /!\[([^\]]*)\]\[([^\]]*)\]/g;
 
 /**
  * Markdown for the in-app Marp preview: web image targets become the
- * placeholder, raw `<img>` / `<source>` tags are treated like in HTML.
+ * static Markdown placeholder, raw `<img>` / `<source>` tags are treated like in HTML.
  * Never use the result for a file the user exports.
  */
 export function blockWebImagesInMarkdown(markdown: string): string {
   if (isWebImagesEnabled()) return markdown;
   const unwrap = (dest: string) => decodeCharacterReferences(dest.startsWith('<') ? dest.slice(1, -1) : dest);
   let out = markdown.replace(MD_IMAGE_RE, (full, head: string, dest: string) =>
-    isWebImageUrl(unwrap(dest)) ? `${head}${webImagePlaceholderSrc(unwrap(dest))}` : full);
+    isWebImageUrl(unwrap(dest)) ? `${head}${WEB_IMAGE_MARKDOWN_PLACEHOLDER}` : full);
 
   const imageRefs = new Set<string>();
   for (const m of out.matchAll(MD_REF_IMAGE_RE)) imageRefs.add((m[2] || m[1]).trim().toLowerCase());
   if (imageRefs.size > 0) {
     out = out.replace(/^([ ]{0,3}\[([^\]]+)\]:[ \t]*)(<[^>\n]*>|\S+)/gm, (full, head: string, id: string, dest: string) =>
       imageRefs.has(id.trim().toLowerCase()) && isWebImageUrl(unwrap(dest))
-        ? `${head}${webImagePlaceholderSrc(unwrap(dest))}` : full);
+        ? `${head}${WEB_IMAGE_MARKDOWN_PLACEHOLDER}` : full);
   }
   return blockWebImagesInHtml(out);
 }
