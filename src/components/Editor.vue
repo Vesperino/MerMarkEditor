@@ -668,6 +668,12 @@ watch(
 // Footnote interactions (tooltip, popover, auto-open after toolbar insert)
 const footnotes = useFootnotes(editor, editorContainerRef);
 
+// A link clicked in a diagram's enlarged view, which lives outside the editor.
+const handleDiagramLink = (event: Event) => {
+  const href = (event as CustomEvent<{ href?: string }>).detail?.href;
+  if (href) emit('linkClick', href);
+};
+
 // Handle clicks on links, images, and footnote refs
 const handleEditorClick = (event: MouseEvent) => {
   if (footnotes.handleClick(event)) return;
@@ -681,7 +687,7 @@ const handleEditorClick = (event: MouseEvent) => {
   if (link) {
     event.preventDefault();
     event.stopPropagation();
-    const href = link.getAttribute('href');
+    const href = link.getAttribute('href') ?? link.getAttribute('xlink:href');
     if (href) emit('linkClick', href);
     return;
   }
@@ -878,6 +884,7 @@ defineExpose({
     :class="{ 'document-preview-editor': preview }"
     ref="editorContainerRef"
     @click="handleEditorClick"
+    @diagram-link="handleDiagramLink"
     @contextmenu="handleContextMenu"
     @copy="addTableBordersToClipboard"
     @cut="addTableBordersToClipboard"

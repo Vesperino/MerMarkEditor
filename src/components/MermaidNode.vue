@@ -2,6 +2,8 @@
 import { NodeViewWrapper } from "@tiptap/vue-3";
 import { ref, watch, onMounted, onUnmounted, computed, nextTick } from "vue";
 import mermaid from "mermaid";
+import { MERMAID_SECURITY_CONFIG } from "../utils/mermaid-config";
+import { DIAGRAM_LINK_EVENT, linkHrefFromTarget } from "../utils/diagram-links";
 import elkLayouts from "@mermaid-js/layout-elk";
 import { useI18n } from "../i18n";
 import { useZoomPan } from "../composables/useZoomPan";
@@ -271,7 +273,7 @@ const renderPreview = async () => {
   mermaid.initialize({
     startOnLoad: false,
     theme: "base",
-    securityLevel: "loose",
+    ...MERMAID_SECURITY_CONFIG,
     themeVariables: isDark.value
       ? {
           // Dark palette — overrides every Mermaid "base" theme color so
@@ -364,6 +366,21 @@ const {
 
 const { isFullscreen, toggleFullscreen } = useFullscreen();
 
+// The enlarged view is mounted in <body>, outside the editor, so a link drawn in
+// the diagram gets no click handling there. Close the view and hand the address
+// to the editor, which opens it the way it opens any other link.
+const handleFullscreenLinkClick = (event: MouseEvent) => {
+  const hit = linkHrefFromTarget(event.target);
+  if (!hit) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const host = containerRef.value ?? previewContainerRef.value;
+  toggleFullscreen();
+  if (hit.href && host) {
+    host.dispatchEvent(new CustomEvent(DIAGRAM_LINK_EVENT, { bubbles: true, detail: { href: hit.href } }));
+  }
+};
+
 const MERMAID_WHEEL_INTENT_DELAY_MS = 700;
 let wheelIntentTimer: ReturnType<typeof setTimeout> | null = null;
 const isWheelIntentReady = ref(false);
@@ -444,7 +461,7 @@ const renderMermaid = async () => {
   mermaid.initialize({
     startOnLoad: false,
     theme: "base",
-    securityLevel: "loose",
+    ...MERMAID_SECURITY_CONFIG,
     themeVariables: isDark.value
       ? {
           // Dark palette — overrides every Mermaid "base" theme color so
@@ -922,7 +939,7 @@ watch(aiPreviewCode, () => {
           @mouseleave="endPan"
           @wheel="handleWheel"
         >
-          <div class="fullscreen-content" :style="transformStyle">
+          <div class="fullscreen-content" :style="transformStyle" @click="handleFullscreenLinkClick">
             <div v-html="containerRef?.innerHTML || ''"></div>
           </div>
         </div>
