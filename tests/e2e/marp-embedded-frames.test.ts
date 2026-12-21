@@ -31,6 +31,8 @@ const deck = (origin: string) => [
   `<iframe src="//127.0.0.1:${port}/frame-b.html"></iframe>`, '',
   `<object data="${origin}/object.pdf"></object>`, '',
   `<embed src="${origin}/embed.pdf">`, '',
+  '<svg viewBox="0 0 10 10"><template><p>inside</p></template></svg>', '',
+  `<noscript><p title="</noscript><iframe src=${origin}/noscript.html>"></noscript>`, '',
   '---', '',
   '# Second slide', '',
   'still readable',

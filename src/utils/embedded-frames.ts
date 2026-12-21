@@ -13,14 +13,18 @@
  * A `<link>` is taken out the same way, whatever its `rel`: `prefetch` and
  * `prerender` make the engine send a real request to the address even when the
  * page policy forbids the load, and a deck gets its styles from the theme, not
- * from a link. The app's own page and the template around the deck have no
+ * from a link. A `<noscript>` is taken out as well: whether its content is
+ * markup or text depends on whether the parser runs scripts (the Present frame
+ * has none, the preview page has), so the two readings of the same text could
+ * disagree about what is inside it. A deck has no use for it: the exported file
+ * runs in a browser with scripts, where it is never shown. The app's own page and the template around the deck have no
  * `<link>`, so only content is affected.
  *
  * The exported `.html` file keeps the deck as written; only the in-app
  * rendering uses these functions.
  */
 
-const EMBEDDING_TAGS = ['iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'portal', 'fencedframe', 'link'];
+const EMBEDDING_TAGS = ['iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'portal', 'fencedframe', 'link', 'noscript'];
 const EMBEDDING_SELECTOR = EMBEDDING_TAGS.join(',');
 /** A tag can only come out of the parser if its name follows a literal `<`. */
 const EMBEDDING_TAG_START = new RegExp(`<(?:${EMBEDDING_TAGS.join('|')})`, 'i');
@@ -34,7 +38,8 @@ function removeEmbeddingElements(root: ParentNode): number {
   });
   // The content of a <template> is a separate fragment that selectors do not enter.
   root.querySelectorAll('template').forEach(template => {
-    removed += removeEmbeddingElements(template.content);
+    // A <template> inside <svg> is an ordinary foreign element and has no content fragment.
+    if (template.content) removed += removeEmbeddingElements(template.content);
   });
   return removed;
 }
@@ -47,11 +52,16 @@ function escapeText(text: string): string {
  * Removes the elements and checks the result by parsing it again: serializing a
  * tree and parsing the text can produce elements the first tree did not have,
  * so the output is only accepted once a pass finds nothing left to remove.
+ * Exported so that the pass logic can be tested with a stand-in parser.
  */
-function clean(html: string, parseAndRemove: (text: string) => { removed: number; text: string }): string {
+export function cleanMarkup(
+  html: string,
+  parseAndRemove: (text: string) => { removed: number; text: string },
+  maxPasses = MAX_PASSES,
+): string {
   if (!EMBEDDING_TAG_START.test(html)) return html;
   let current = html;
-  for (let pass = 0; pass < MAX_PASSES; pass++) {
+  for (let pass = 0; pass < maxPasses; pass++) {
     const { removed, text } = parseAndRemove(current);
     if (removed === 0) return current;
     current = text;
@@ -66,7 +76,7 @@ function clean(html: string, parseAndRemove: (text: string) => { removed: number
  * reads at least every element the page itself would create.
  */
 export function dropEmbeddedFramesFromFragment(html: string): string {
-  return clean(html, text => {
+  return cleanMarkup(html, text => {
     const doc = new DOMParser().parseFromString(`<!DOCTYPE html><html><body>${text}`, 'text/html');
     return { removed: removeEmbeddingElements(doc), text: doc.body.innerHTML };
   });
@@ -74,7 +84,7 @@ export function dropEmbeddedFramesFromFragment(html: string): string {
 
 /** For a complete document that is placed in a frame (`srcdoc`). */
 export function dropEmbeddedFramesFromDocument(html: string): string {
-  return clean(html, text => {
+  return cleanMarkup(html, text => {
     const doc = new DOMParser().parseFromString(text, 'text/html');
     const removed = removeEmbeddingElements(doc);
     const doctype = doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : '';
