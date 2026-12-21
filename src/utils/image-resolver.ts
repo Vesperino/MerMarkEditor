@@ -1,4 +1,4 @@
-import { readFile } from '@tauri-apps/plugin-fs';
+import { readFile, stat } from '@tauri-apps/plugin-fs';
 import { isImageFile } from './image-file-utils';
 import type { TabImage } from '../composables/useTabs';
 
@@ -73,8 +73,25 @@ function mimeForPath(path: string): string {
   return mimeMap[ext] || 'image/png';
 }
 
+/** Largest local image file that is read into memory (50 MB). Larger files stay unresolved. */
+export const MAX_LOCAL_IMAGE_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Reads an image file only if it is a regular file (judged by what a link points
+ * to) no larger than MAX_LOCAL_IMAGE_BYTES. Devices, pipes, directories and oversized
+ * files are rejected before any read starts.
+ */
+async function readBoundedImageFile(absolutePath: string): Promise<Uint8Array> {
+  const info = await stat(absolutePath);
+  if (!info.isFile) throw new Error('Not a regular file');
+  if (info.size > MAX_LOCAL_IMAGE_BYTES) {
+    throw new Error(`Image is larger than ${MAX_LOCAL_IMAGE_BYTES} bytes`);
+  }
+  return readFile(absolutePath);
+}
+
 export async function fileToBlobUrl(absolutePath: string): Promise<string> {
-  const bytes = await readFile(absolutePath);
+  const bytes = await readBoundedImageFile(absolutePath);
   const blob = new Blob([bytes], { type: mimeForPath(absolutePath) });
   return URL.createObjectURL(blob);
 }
@@ -143,7 +160,7 @@ const DATA_URI_CACHE_MAX = 40;
 
 async function fileToDataUri(absolutePath: string): Promise<string> {
   if (dataUriCache.has(absolutePath)) return dataUriCache.get(absolutePath)!;
-  const bytes = await readFile(absolutePath);
+  const bytes = await readBoundedImageFile(absolutePath);
   const uri = `data:${mimeForPath(absolutePath)};base64,${bytesToBase64(bytes)}`;
   dataUriCache.set(absolutePath, uri);
   // Bound memory: base64 of large images is heavy; evict oldest beyond the cap.
