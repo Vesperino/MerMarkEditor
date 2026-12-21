@@ -1073,7 +1073,11 @@ struct StartupEnvOverride {
     value: &'static str,
 }
 
-// Helps with rendering glitches on fragile GPU stacks (NVIDIA, VMs) where EGL
+// WebKitGTK chooses its own rendering path, and MerMark no longer overrides it
+// (#189): both variables below switch off hardware acceleration completely and
+// left some X11 setups with a garbled window. They are applied only when the
+// user asks for the old behaviour with `MERMARK_SOFTWARE_RENDERING=1`, which
+// helps with rendering glitches on fragile GPU stacks (NVIDIA, VMs) where EGL
 // itself works. NOTE: these vars cannot prevent the `Could not create default
 // EGL display: EGL_BAD_PARAMETER` abort from #106 — since WebKitGTK 2.46 the
 // WebProcess initializes its EGL display before the preference store is applied
@@ -1086,6 +1090,21 @@ const LINUX_WEBKIT_RENDER_OVERRIDES: [StartupEnvOverride; 2] = [
     StartupEnvOverride { key: "WEBKIT_DISABLE_COMPOSITING_MODE", value: "1" },
 ];
 
+#[cfg(any(test, target_os = "linux"))]
+const SOFTWARE_RENDERING_VAR: &str = "MERMARK_SOFTWARE_RENDERING";
+
+// `1`, `true`, `yes` and `on` (any case) turn the fallback on; unset, empty,
+// `0` and anything else leave WebKitGTK alone.
+#[cfg(any(test, target_os = "linux"))]
+fn software_rendering_requested(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|v| {
+        let v = v.to_string_lossy();
+        ["1", "true", "yes", "on"]
+            .iter()
+            .any(|accepted| v.trim().eq_ignore_ascii_case(accepted))
+    })
+}
+
 // Inject an override only when the user has not already set a meaningful value,
 // so an explicit `WEBKIT_DISABLE_*` from the environment stays authoritative.
 #[cfg(any(test, target_os = "linux"))]
@@ -1096,14 +1115,29 @@ fn should_apply_webkit_override(current: Option<&std::ffi::OsStr>) -> bool {
     }
 }
 
+// Pure decision: which variables to set, given a way to read the environment.
+// Nothing by default; with `MERMARK_SOFTWARE_RENDERING` on, each of the two
+// WebKit variables the user did not set. Kept free of `set_var` so tests never
+// touch the real process environment.
+#[cfg(any(test, target_os = "linux"))]
+fn webkit_render_env_changes(
+    read_env: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<StartupEnvOverride> {
+    if !software_rendering_requested(read_env(SOFTWARE_RENDERING_VAR).as_deref()) {
+        return Vec::new();
+    }
+    LINUX_WEBKIT_RENDER_OVERRIDES
+        .into_iter()
+        .filter(|ov| should_apply_webkit_override(read_env(ov.key).as_deref()))
+        .collect()
+}
+
 // Must run before the first webview spawns and while still single-threaded
 // (top of `run`), since `set_var` is only sound before other threads read env.
 #[cfg(any(test, target_os = "linux"))]
 fn apply_linux_webkit_overrides() {
-    for ov in LINUX_WEBKIT_RENDER_OVERRIDES {
-        if should_apply_webkit_override(std::env::var_os(ov.key).as_deref()) {
-            std::env::set_var(ov.key, ov.value);
-        }
+    for ov in webkit_render_env_changes(|key| std::env::var_os(key)) {
+        std::env::set_var(ov.key, ov.value);
     }
 }
 
@@ -1450,6 +1484,96 @@ mod tests {
     fn webkit_override_respects_explicit_user_value() {
         assert!(!should_apply_webkit_override(Some(OsStr::new("1"))));
         assert!(!should_apply_webkit_override(Some(OsStr::new("0"))));
+    }
+
+    fn env_of(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> {
+        let owned: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        move |key: &str| owned.iter().find(|(k, _)| k == key).map(|(_, v)| std::ffi::OsString::from(v))
+    }
+
+    fn changes(pairs: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static str)> {
+        webkit_render_env_changes(env_of(pairs)).iter().map(|c| (c.key, c.value)).collect()
+    }
+
+    const BOTH_ON: [(&str, &str); 2] = [
+        ("WEBKIT_DISABLE_DMABUF_RENDERER", "1"),
+        ("WEBKIT_DISABLE_COMPOSITING_MODE", "1"),
+    ];
+
+    #[test]
+    fn webkit_rendering_is_left_alone_by_default() {
+        assert!(changes(&[]).is_empty());
+    }
+
+    #[test]
+    fn webkit_rendering_is_left_alone_when_the_fallback_is_off_or_unrecognised() {
+        for value in ["", "   ", "0", "false", "no", "off", "2", "maybe"] {
+            assert!(
+                changes(&[("MERMARK_SOFTWARE_RENDERING", value)]).is_empty(),
+                "value {value:?} must not enable the fallback"
+            );
+        }
+    }
+
+    #[test]
+    fn software_rendering_fallback_sets_both_webkit_variables() {
+        for value in ["1", "true", "TRUE", " yes ", "On"] {
+            assert_eq!(
+                changes(&[("MERMARK_SOFTWARE_RENDERING", value)]),
+                BOTH_ON,
+                "value {value:?} must enable the fallback"
+            );
+        }
+    }
+
+    #[test]
+    fn software_rendering_fallback_keeps_an_explicit_user_value() {
+        assert_eq!(
+            changes(&[
+                ("MERMARK_SOFTWARE_RENDERING", "1"),
+                ("WEBKIT_DISABLE_DMABUF_RENDERER", "0"),
+            ]),
+            [("WEBKIT_DISABLE_COMPOSITING_MODE", "1")]
+        );
+        assert_eq!(
+            changes(&[
+                ("MERMARK_SOFTWARE_RENDERING", "1"),
+                ("WEBKIT_DISABLE_COMPOSITING_MODE", "1"),
+            ]),
+            [("WEBKIT_DISABLE_DMABUF_RENDERER", "1")]
+        );
+        assert!(changes(&[
+            ("MERMARK_SOFTWARE_RENDERING", "1"),
+            ("WEBKIT_DISABLE_DMABUF_RENDERER", "0"),
+            ("WEBKIT_DISABLE_COMPOSITING_MODE", "0"),
+        ])
+        .is_empty());
+    }
+
+    #[test]
+    fn software_rendering_fallback_replaces_blank_webkit_values() {
+        assert_eq!(
+            changes(&[
+                ("MERMARK_SOFTWARE_RENDERING", "1"),
+                ("WEBKIT_DISABLE_DMABUF_RENDERER", ""),
+                ("WEBKIT_DISABLE_COMPOSITING_MODE", "  "),
+            ]),
+            BOTH_ON
+        );
+    }
+
+    #[test]
+    fn explicit_webkit_values_alone_are_never_touched() {
+        assert!(changes(&[
+            ("WEBKIT_DISABLE_DMABUF_RENDERER", "0"),
+            ("WEBKIT_DISABLE_COMPOSITING_MODE", "0"),
+        ])
+        .is_empty());
+        assert!(changes(&[
+            ("WEBKIT_DISABLE_DMABUF_RENDERER", "1"),
+            ("WEBKIT_DISABLE_COMPOSITING_MODE", "1"),
+        ])
+        .is_empty());
     }
 
     #[test]
