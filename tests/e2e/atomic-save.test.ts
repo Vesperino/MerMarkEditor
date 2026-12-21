@@ -47,6 +47,8 @@ test.describe('Atomic Save — write .tmp → rename', () => {
     // Must write to .tmp first
     const tmpWrite = writeCalls.find(c => (c.args as { path: string }).path.endsWith('.tmp'));
     expect(tmpWrite, 'Should write to .tmp file first').toBeTruthy();
+    // The temp name is hidden and unique, never the fixed `<file>.tmp`
+    expect((tmpWrite!.args as { path: string }).path).toMatch(/^\/test\/\.saved\.md\.[0-9a-f]{32}\.tmp$/);
 
     // Then rename .tmp → final path
     const renameOp = renameCalls.find(c => {
