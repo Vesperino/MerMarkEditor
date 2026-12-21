@@ -323,6 +323,7 @@ const en: Translations = {
   preSaveConflictMessage: 'The file has been modified externally since you last loaded or saved it.',
   saveAnyway: 'Save Anyway',
   fileDeletedExternally: (fileName: string) => `"${fileName}" was deleted externally.`,
+  saveFailed: (fileName: string, reason: string) => `Could not save "${fileName}": ${reason}`,
   anchorNotFound: (anchor: string) => `No heading matches "#${anchor}".`,
 
   // Table of Contents

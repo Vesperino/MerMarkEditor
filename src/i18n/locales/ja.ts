@@ -323,6 +323,7 @@ const ja: Translations = {
   preSaveConflictMessage: '最後に読み込みまたは保存した後に、ファイルが外部で変更されました。',
   saveAnyway: 'このまま保存',
   fileDeletedExternally: (fileName: string) => `「${fileName}」が外部で削除されました。`,
+  saveFailed: (fileName: string, reason: string) => `「${fileName}」を保存できませんでした: ${reason}`,
   anchorNotFound: (anchor: string) => `「#${anchor}」に一致する見出しがありません。`,
 
   // Table of Contents

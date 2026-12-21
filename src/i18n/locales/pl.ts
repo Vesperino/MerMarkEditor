@@ -323,6 +323,7 @@ const pl: Translations = {
   preSaveConflictMessage: 'Plik został zmodyfikowany zewnętrznie od ostatniego wczytania lub zapisania.',
   saveAnyway: 'Zapisz mimo to',
   fileDeletedExternally: (fileName: string) => `"${fileName}" został usunięty zewnętrznie.`,
+  saveFailed: (fileName: string, reason: string) => `Nie udało się zapisać „${fileName}”: ${reason}`,
   anchorNotFound: (anchor: string) => `Żaden nagłówek nie pasuje do "#${anchor}".`,
 
   // Table of Contents

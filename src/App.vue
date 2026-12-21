@@ -553,6 +553,9 @@ const {
   onAnchorNotFound: (anchor: string) => {
     showToastNotification(t.value.anchorNotFound(anchor), 'warning');
   },
+  onSaveError: (filePath: string, error: unknown) => {
+    reportSaveFailure(filePath, error);
+  },
   onPreSaveConflict: (filePath: string, diskContent: string, localMarkdown: string) => {
     const tab = findTabByFilePath(filePath);
     // Diff shows local (current editor) → disk so the user sees their changes vs external changes.
@@ -1713,6 +1716,15 @@ const paneTabSnapshot = (paneId: string, tab: Tab) =>
 
 // Save a specific tab from any pane. Unattended: it never opens a dialog. A file
 // that changed on disk is left alone and the tab stays dirty.
+// Paths whose last unattended save failed and was already shown to the user.
+const autoSaveFailureShown = new Set<string>();
+
+const reportSaveFailure = (filePath: string, error: unknown) => {
+  const name = filePath.split(/[\\/]/).pop() || filePath;
+  const reason = error instanceof Error ? error.message : String(error);
+  showToastNotification(t.value.saveFailed(name, reason), 'warning');
+};
+
 const saveTabFromPane = async (paneId: string, tabId: string) => {
   const pane = splitState.value.panes.find(p => p.id === paneId);
   const tab = pane?.tabs.find(t => t.id === tabId);
@@ -1721,8 +1733,14 @@ const saveTabFromPane = async (paneId: string, tabId: string) => {
   try {
     const saved = await autoSaveTabToPath(tab, tab.filePath, paneTabSnapshot(paneId, tab));
     if (!saved) console.warn('[AutoSave] Skipped: the file changed on disk, the tab keeps its unsaved changes');
+    else autoSaveFailureShown.delete(tab.filePath);
   } catch (error) {
     console.error('Błąd automatycznego zapisywania:', error);
+    // Say so once per file until a save succeeds; the tab stays unsaved.
+    if (!autoSaveFailureShown.has(tab.filePath)) {
+      autoSaveFailureShown.add(tab.filePath);
+      reportSaveFailure(tab.filePath, error);
+    }
   }
 };
 

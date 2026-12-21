@@ -323,6 +323,7 @@ const de: Translations = {
   preSaveConflictMessage: 'Die Datei wurde seit dem letzten Laden oder Speichern extern geändert.',
   saveAnyway: 'Trotzdem speichern',
   fileDeletedExternally: (fileName: string) => `„${fileName}“ wurde extern gelöscht.`,
+  saveFailed: (fileName: string, reason: string) => `„${fileName}“ konnte nicht gespeichert werden: ${reason}`,
   anchorNotFound: (anchor: string) => `Keine Überschrift passt zu „#${anchor}“.`,
 
   // Table of Contents

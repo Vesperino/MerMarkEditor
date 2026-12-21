@@ -12,8 +12,8 @@ mod flatpak;
 mod git;
 mod navigation;
 mod portable;
-#[cfg(target_os = "macos")]
-mod macos_documents;
+#[cfg(unix)]
+mod hidden_documents;
 #[cfg(target_os = "macos")]
 mod macos_context_menu;
 #[cfg(any(windows, target_os = "linux"))]
@@ -1169,8 +1169,8 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init());
-    #[cfg(target_os = "macos")]
-    let builder = builder.plugin(macos_documents::init());
+    #[cfg(unix)]
+    let builder = builder.plugin(hidden_documents::init());
 
     builder
         .register_uri_scheme_protocol(PRINT_SCHEME, |ctx, _request| {
@@ -1190,6 +1190,10 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(single_instance_builder().callback(|app, args, _cwd| {
             let path = args.into_iter().nth(1).filter(|path| is_supported_markdown_path(path));
+            #[cfg(all(unix, not(target_os = "macos")))]
+            if let Some(path) = &path {
+                hidden_documents::allow_opened_file(app, std::path::Path::new(path));
+            }
             dispatch_open_files(app, path);
         }).build())
         .manage(Mutex::new(PendingOpenFiles::default()))
@@ -1199,8 +1203,10 @@ pub fn run() {
         .invoke_handler(guard_app_commands(tauri::generate_handler![
             #[cfg(target_os = "macos")]
             macos_context_menu::prepare_macos_selection_menu,
-            #[cfg(target_os = "macos")]
-            macos_documents::save_scoped_document,
+            #[cfg(unix)]
+            hidden_documents::save_scoped_document,
+            #[cfg(unix)]
+            hidden_documents::remember_hidden_document,
             #[cfg(any(windows, target_os = "linux"))]
             selection_menu::prepare_selection_menu,
             next_pending_open_file,
@@ -1268,6 +1274,8 @@ pub fn run() {
             }
 
             if let Some(path) = std::env::args().nth(1).filter(|path| is_supported_markdown_path(path)) {
+                #[cfg(all(unix, not(target_os = "macos")))]
+                hidden_documents::allow_opened_file(app.handle(), std::path::Path::new(&path));
                 app.state::<Mutex<PendingOpenFiles>>().lock().unwrap().push(path);
             }
 
@@ -1306,7 +1314,7 @@ pub fn run() {
                             }
                             // The FS plugin grants dropped files individually. Apply
                             // the same grant to documents explicitly opened in Finder.
-                            macos_documents::allow_opened_file(app, &path);
+                            hidden_documents::allow_opened_file(app, &path);
                             Some(file_path.into_owned())
                         })
                         .collect();

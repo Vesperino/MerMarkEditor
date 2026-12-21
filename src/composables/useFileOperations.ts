@@ -7,8 +7,8 @@ import { markdownToHtml, generateSlug } from '../utils/markdown-converter';
 import { captureMarkdownSave, matchesMarkdownSave, type MarkdownContent, type MarkdownSaveSnapshot } from '../utils/markdown-save';
 import { isImageFile, toForwardSlashes } from '../utils/image-file-utils';
 import { resolveImageLink } from '../utils/image-resolver';
-import { isMacPlatform } from '../utils/platform';
 import { findAnchorElement } from '../utils/anchor-target';
+import { rememberHiddenDocument, usesScopedSave } from '../utils/hidden-documents';
 import { aiCommands } from '../services/aiCommands';
 import type { Tab, TabImage } from './useTabs';
 import { EMPTY_TAB_CONTENT, DEFAULT_FILE_NAME, DOM_SELECTORS, LARGE_FILE_CHAR_THRESHOLD } from '../constants';
@@ -45,6 +45,8 @@ export interface UseFileOperationsOptions {
   /** Called when a `#anchor` link matches no heading, so the host can tell the
    *  user instead of leaving the click looking like a no-op. */
   onAnchorNotFound?: (anchor: string) => void;
+  /** Called when a save the user asked for fails, so the host can say so; the tab stays unsaved. */
+  onSaveError?: (filePath: string, error: unknown) => void;
 }
 
 export interface UseFileOperationsReturn {
@@ -88,6 +90,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     onLargeFileOpened,
     onPreSaveConflict,
     onAnchorNotFound,
+    onSaveError,
   } = options;
 
   const currentFile = computed(() => activeTab.value?.filePath || null);
@@ -165,6 +168,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     }
 
     const fileContent = await readTextFile(filePath);
+    await rememberHiddenDocument(filePath);
     const isLarge = fileContent.length > LARGE_FILE_CHAR_THRESHOLD;
     const htmlContent = isLarge ? '' : markdownToHtml(fileContent);
     const fileName = extractFileName(filePath);
@@ -246,7 +250,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
   const atomicWriteFile = async (filePath: string, content: string): Promise<void> => {
     try {
       markSaveStart?.(filePath);
-      if (isMacPlatform() && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
+      if (usesScopedSave(filePath) && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
       await atomicWriteText(filePath, content);
     } finally {
       markSaveEnd?.(filePath, content);
@@ -293,6 +297,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     }
 
     await atomicWriteFile(filePath, markdown);
+    await rememberHiddenDocument(filePath);
 
     // Keep the captured tab object across awaits: indices and active panes can
     // change during a dialog/write, including when tabs are pinned or closed.
@@ -316,6 +321,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     writeAndUpdateTab(filePath, tab, snapshot, true);
 
   const saveFile = async (): Promise<void> => {
+    let target: string | null = null;
     try {
       const tab = tabs.value.find(t => t.id === activeTabId.value);
       if (!tab || tab.image || (tab.filePath && !tab.hasChanges)) return;
@@ -323,13 +329,16 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
       const filePath = tab.filePath ?? await save({
         filters: [{ name: 'Markdown', extensions: ['md'] }], defaultPath: 'dokument.md',
       });
+      target = filePath;
       if (filePath) await writeAndUpdateTab(filePath, tab, snapshot);
     } catch (error) {
       console.error('Error saving file:', error);
+      if (target) onSaveError?.(target, error);
     }
   };
 
   const saveFileAs = async (): Promise<void> => {
+    let target: string | null = null;
     try {
       const tab = tabs.value.find(t => t.id === activeTabId.value);
       if (!tab || tab.image) return;
@@ -339,6 +348,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
         filters: [{ name: 'Markdown', extensions: ['md'] }],
         defaultPath: oldPath?.split(/[/\\]/).pop() || 'dokument.md',
       });
+      target = filePath;
       if (filePath && await writeAndUpdateTab(filePath, tab, snapshot)) {
         if (oldPath && oldPath !== filePath) {
           await Promise.all([
@@ -350,6 +360,7 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
       }
     } catch (error) {
       console.error('Error saving file:', error);
+      if (target) onSaveError?.(target, error);
     }
   };
 
