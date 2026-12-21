@@ -369,6 +369,25 @@ This is standard behavior for open-source software distributed without a paid co
 - **macOS**: macOS 10.15 (Catalina) or later
 - **Linux**: Ubuntu 22.04+ or equivalent (WebKitGTK 4.1 required)
 
+### Troubleshooting
+
+**Linux: the window is blank, garbled or flickers.** MerMark lets WebKitGTK pick its own rendering path. If you see this, try starting MerMark with `MERMARK_SOFTWARE_RENDERING=1`, which makes WebKitGTK render in software:
+
+```sh
+# .deb / .rpm install
+MERMARK_SOFTWARE_RENDERING=1 mdreader
+
+# AppImage
+MERMARK_SOFTWARE_RENDERING=1 ./<downloaded file>.AppImage
+
+# Flatpak
+flatpak run --env=MERMARK_SOFTWARE_RENDERING=1 io.github.Vesperino.MerMarkEditor
+```
+
+To make it permanent for the launcher, put `env MERMARK_SOFTWARE_RENDERING=1` in front of the command in the `Exec=` line of a copy of the `.desktop` file in `~/.local/share/applications/`, or run `flatpak override --user --env=MERMARK_SOFTWARE_RENDERING=1 io.github.Vesperino.MerMarkEditor`.
+
+The switch sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` and `WEBKIT_DISABLE_COMPOSITING_MODE=1`, unless you have set either of them yourself. Values you set explicitly (including `0`) are never changed. If the window looks wrong in the default mode, please open an issue with your distribution, desktop session (X11 or Wayland) and graphics card.
+
 ---
 
 ## Usage
