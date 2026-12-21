@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { dropEmbeddedFramesFromDocument, dropEmbeddedFramesFromFragment } from '../../utils/embedded-frames';
+import { cleanMarkup, dropEmbeddedFramesFromDocument, dropEmbeddedFramesFromFragment } from '../../utils/embedded-frames';
 
 const FRAME_SELECTOR = 'iframe,frame,frameset,object,embed,applet,portal,fencedframe';
 
@@ -168,5 +168,138 @@ describe('links in deck content', () => {
   it('is stable: a second run changes nothing', () => {
     const once = dropEmbeddedFramesFromFragment('<p>1</p><link rel="prefetch" href="https://example.com/x"><iframe src="https://example.com/"></iframe>');
     expect(dropEmbeddedFramesFromFragment(once)).toBe(once);
+  });
+});
+
+const wrapDoc = (body: string) => `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8">\n<title>T</title>\n</head>\n<body>\n${body}\n</body>\n</html>`;
+
+describe('every listed element has its own case', () => {
+  const EACH: Array<[string, string, string]> = [
+    ['portal', '<portal src="https://example.com/p"></portal>', 'portal'],
+    ['fencedframe', '<fencedframe src="https://example.com/f"></fencedframe>', 'fencedframe'],
+  ];
+
+  it.each(EACH)('fragment: %s', (_name, markup, selector) => {
+    const out = dropEmbeddedFramesFromFragment(`<p>one</p>${markup}<p>two</p>`);
+    expect(new DOMParser().parseFromString(`<body>${out}</body>`, 'text/html').querySelectorAll(selector).length).toBe(0);
+    expect(out).not.toMatch(/example\.com/);
+    expect(out).toContain('<p>one</p>');
+  });
+
+  it.each(EACH)('document: %s', (_name, markup, selector) => {
+    const out = dropEmbeddedFramesFromDocument(wrapDoc(`<p>one</p>${markup}<p>two</p>`));
+    expect(new DOMParser().parseFromString(out, 'text/html').querySelectorAll(selector).length).toBe(0);
+    expect(out).not.toMatch(/example\.com/);
+    expect(out).toContain('<p>one</p>');
+  });
+
+  // A frameset only becomes an element in place of the body, so it needs a document of its own.
+  it('document: a frameset in place of the body, with its frames', () => {
+    const doc = '<!DOCTYPE html><html><head><title>T</title></head><frameset cols="50%,50%"><frame src="https://example.com/a"><frame src="https://example.com/b"></frameset></html>';
+    expect(new DOMParser().parseFromString(doc, 'text/html').querySelectorAll('frameset,frame').length).toBe(3);
+    const out = dropEmbeddedFramesFromDocument(doc);
+    expect(out).not.toMatch(/frameset|<frame|example\.com/);
+    expect(out).toContain('<title>T</title>');
+  });
+});
+
+describe('a template inside an svg', () => {
+  // In an svg a template is a plain foreign element: it has no content fragment.
+  const SVG_TEMPLATE = '<svg viewBox="0 0 10 10"><template><p>inside</p></template></svg>';
+
+  it('does not throw, and still removes what follows', () => {
+    const markup = `<p>a</p>${SVG_TEMPLATE}<iframe src="https://example.com/"></iframe><link rel="prefetch" href="https://example.com/x"><p>b</p>`;
+    expect(() => dropEmbeddedFramesFromFragment(markup)).not.toThrow();
+    const out = dropEmbeddedFramesFromFragment(markup);
+    expect(out).not.toMatch(/example\.com/);
+    expect(out).toContain('<p>a</p>');
+    expect(out).toContain('<p>b</p>');
+    expect(out).toContain('<template>');
+  });
+
+  it('works in a document, next to a real template that holds a frame', () => {
+    const doc = wrapDoc(`${SVG_TEMPLATE}<template><iframe src="https://example.com/"></iframe></template><embed src="https://example.com/e">`);
+    expect(() => dropEmbeddedFramesFromDocument(doc)).not.toThrow();
+    expect(dropEmbeddedFramesFromDocument(doc)).not.toMatch(/example\.com/);
+  });
+
+  it('removes a frame placed inside it', () => {
+    const out = dropEmbeddedFramesFromFragment('<svg><template><iframe src="https://example.com/"></iframe></template></svg><p>x</p>');
+    expect(out).not.toMatch(/iframe|example\.com/);
+  });
+});
+
+describe('noscript', () => {
+  // With scripts off the parser reads the inside as markup, with scripts on as text.
+  // The first payload ends the element in the first reading and not in the second.
+  const PAYLOADS = [
+    '<noscript><p title="</noscript><iframe src=https://example.com/a>"></noscript>',
+    '<noscript><style></noscript><iframe src=https://example.com/b></iframe><link rel=prefetch href=https://example.com/c></style></noscript>',
+    '<noscript><iframe src="https://example.com/d"></iframe></noscript>',
+    '<noscript>plain text</noscript>',
+  ];
+
+  it.each(PAYLOADS)('fragment: removes the element with all of its content (%#)', (markup) => {
+    const out = dropEmbeddedFramesFromFragment(`<p>one</p>${markup}<p>two</p>`);
+    expect(out).not.toMatch(/noscript|iframe|<link|example\.com|plain text/i);
+    expect(out).toContain('<p>one</p>');
+  });
+
+  it.each(PAYLOADS)('document: removes the element with all of its content (%#)', (markup) => {
+    const out = dropEmbeddedFramesFromDocument(wrapDoc(`<p>one</p>${markup}<p>two</p>`));
+    expect(out).not.toMatch(/noscript|iframe|<link|example\.com|plain text/i);
+    expect(out).toContain('<p>one</p>');
+  });
+
+  it('what is left reads the same with and without scripts', () => {
+    // Insert the result into a document that runs the page's way (innerHTML on an element).
+    const out = dropEmbeddedFramesFromFragment(`<p>one</p>${PAYLOADS[0]}${PAYLOADS[1]}<p>two</p>`);
+    const holder = document.createElement('div');
+    holder.innerHTML = out;
+    expect(holder.querySelectorAll('iframe,link,noscript').length).toBe(0);
+  });
+});
+
+describe('unchanged input comes back as it was written', () => {
+  it('fragment: no normalising of quotes, case or spacing', () => {
+    const markup = "<p class=a>x</p><iframes-note  data-x='1'>k</iframes-note><LINKAGE-note>k</LINKAGE-note>";
+    expect(dropEmbeddedFramesFromFragment(markup)).toBe(markup);
+  });
+
+  it('document: no normalising either', () => {
+    const doc = "<html><body><p class=a>x</p><iframes-note  data-x='1'>k</iframes-note>";
+    expect(dropEmbeddedFramesFromDocument(doc)).toBe(doc);
+  });
+});
+
+describe('cleanMarkup passes', () => {
+  const hit = '<p>a</p><iframe src="x"></iframe>';
+
+  it('returns the text of the pass before the first one that finds nothing', () => {
+    const calls: string[] = [];
+    const out = cleanMarkup(hit, (text) => {
+      calls.push(text);
+      return calls.length === 1 ? { removed: 1, text: 'step one' } : { removed: 0, text: 'step two (not to be returned)' };
+    });
+    expect(out).toBe('step one');
+    expect(calls).toEqual([hit, 'step one']);
+  });
+
+  it('shows the text as text, with every angle bracket and ampersand escaped, when passes never settle', () => {
+    let calls = 0;
+    const out = cleanMarkup(hit, () => {
+      calls++;
+      return { removed: 1, text: 'x<iframe src="a&b">y</iframe>' };
+    }, 3);
+    expect(calls).toBe(3);
+    expect(out).toBe('x&lt;iframe src="a&amp;b"&gt;y&lt;/iframe&gt;');
+    expect(out).not.toContain('<');
+  });
+
+  it('does not call the parser at all for markup that cannot hold such an element', () => {
+    let calls = 0;
+    const out = cleanMarkup('<p>a &lt;iframe&gt;</p>', () => { calls++; return { removed: 0, text: '' }; });
+    expect(calls).toBe(0);
+    expect(out).toBe('<p>a &lt;iframe&gt;</p>');
   });
 });

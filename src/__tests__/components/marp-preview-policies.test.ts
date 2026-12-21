@@ -154,3 +154,67 @@ describe('link elements in a deck', () => {
     expect(buildStandaloneHtml(renderDeck(plain), 'deck')).not.toMatch(/<link\b/i);
   });
 });
+
+describe('template and noscript content in a deck', () => {
+  const ODD_DECK = [
+    '---', 'marp: true', '---', '',
+    '# first slide', '',
+    '<svg viewBox="0 0 10 10"><template><p>inside</p></template></svg>', '',
+    '<iframe src="https://example.com/a.html"></iframe>', '',
+    '<noscript><p title="</noscript><iframe src=https://example.com/n>"></noscript>', '',
+    '---', '',
+    '# second slide', '',
+  ].join('\n');
+
+  it('present dialog: opens for a deck with a template inside an svg, and holds nothing from outside', () => {
+    const wrapper = mount(MarpPreviewDialog, { props: { markdown: ODD_DECK, title: 'deck' }, attachTo: document.body });
+    const srcdoc = wrapper.find('iframe').attributes('srcdoc')!;
+    // The text of an attribute may still hold the address; no element may.
+    const doc = new DOMParser().parseFromString(srcdoc, 'text/html');
+    expect(doc.querySelectorAll('iframe,frame,object,embed,link,noscript').length).toBe(0);
+    expect(doc.querySelectorAll('svg[data-marpit-svg]').length).toBe(2);
+    const holder = document.createElement('div');
+    holder.innerHTML = doc.body.innerHTML;
+    expect(holder.querySelectorAll('iframe,frame,object,embed,link,noscript').length).toBe(0);
+    wrapper.unmount();
+  });
+
+  it('live preview: opens as well', () => {
+    const wrapper = mount(MarpLivePreview, { props: { markdown: ODD_DECK }, attachTo: document.body });
+    const root = (wrapper.element as HTMLElement).shadowRoot!;
+    expect(root.querySelectorAll('iframe,link,noscript').length).toBe(0);
+    expect(root.textContent).toContain('second slide');
+    wrapper.unmount();
+  });
+
+  it('the exported html keeps the noscript element as written', () => {
+    expect(buildStandaloneHtml(renderDeck(ODD_DECK), 'deck')).toContain('<noscript>');
+  });
+
+  it('a deck without such elements has no noscript in the rendered markup', () => {
+    const plain = '---\nmarp: true\nmath: katex\n---\n\n# a\n\n$x^2$\n\n---\n\n# b\n\n:smile: ![w:50](a.png)\n\n```js\nconsole.log(1)\n```\n';
+    expect(buildStandaloneHtml(renderDeck(plain), 'deck')).not.toMatch(/<noscript\b/i);
+  });
+});
+
+describe('tag names written as text in a deck', () => {
+  const TEXT_DECK = '---\nmarp: true\n---\n\n# first slide\n\nuse &lt;iframe&gt; and &lt;link&gt; tags\n\nand `<iframe src="x">` in code\n\n---\n\n# second slide\n';
+
+  it('present dialog: the words stay on the slide as text', () => {
+    const wrapper = mount(MarpPreviewDialog, { props: { markdown: TEXT_DECK, title: 'deck' }, attachTo: document.body });
+    const doc = new DOMParser().parseFromString(wrapper.find('iframe').attributes('srcdoc')!, 'text/html');
+    expect(doc.body.textContent).toContain('use <iframe> and <link> tags');
+    expect(doc.body.textContent).toContain('<iframe src="x">');
+    expect(doc.body.textContent).toContain('second slide');
+    expect(doc.querySelectorAll('iframe,link').length).toBe(0);
+    wrapper.unmount();
+  });
+
+  it('live preview: the same', () => {
+    const wrapper = mount(MarpLivePreview, { props: { markdown: TEXT_DECK }, attachTo: document.body });
+    const root = (wrapper.element as HTMLElement).shadowRoot!;
+    expect(root.textContent).toContain('use <iframe> and <link> tags');
+    expect(root.textContent).toContain('<iframe src="x">');
+    wrapper.unmount();
+  });
+});
