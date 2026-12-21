@@ -2,7 +2,8 @@
 import { NodeViewWrapper } from "@tiptap/vue-3";
 import { ref, watch, onMounted, onUnmounted, computed, nextTick } from "vue";
 import mermaid from "mermaid";
-import { MERMAID_SECURITY_CONFIG, stripExternalStyleReferences } from "../utils/mermaid-config";
+import { MERMAID_SECURITY_CONFIG } from "../utils/mermaid-config";
+import { setDiagramSvg } from "../utils/diagram-styles";
 import { DIAGRAM_LINK_EVENT, linkHrefFromTarget } from "../utils/diagram-links";
 import elkLayouts from "@mermaid-js/layout-elk";
 import { useI18n } from "../i18n";
@@ -317,7 +318,7 @@ const renderPreview = async () => {
       .replace(/__BR__/g, '<br/>')
       .replace(/\\n/g, '<br/>');
     const { svg } = await mermaid.render(id, codeForRender);
-    previewContainerRef.value.innerHTML = stripExternalStyleReferences(svg);
+    setDiagramSvg(previewContainerRef.value, svg);
     await fixMermaidViewBox(previewContainerRef.value);
     if (isDark.value) repaintMermaidDark(previewContainerRef.value);
   } catch (e: unknown) {
@@ -507,7 +508,7 @@ const renderMermaid = async () => {
       .replace(/\\n/g, '<br/>');
     const { svg } = await mermaid.render(id, codeForRender);
     if (!containerRef.value) return;
-    containerRef.value.innerHTML = stripExternalStyleReferences(svg);
+    setDiagramSvg(containerRef.value, svg);
     // Apply current size to rendered SVG
     applySvgSize();
     await fixMermaidViewBox(containerRef.value);

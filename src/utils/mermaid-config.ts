@@ -26,18 +26,3 @@ export const MERMAID_SECURITY_CONFIG = {
   securityLevel: 'strict' as const,
   secure: MERMAID_SECURE_KEYS,
 };
-
-/**
- * Defence in depth for the finished diagram: the styles inside a rendered
- * diagram may point only at things inside the diagram itself (`url(#marker)`).
- * Anything that would fetch from outside (`@import`, `url(https://...)`) is
- * removed before the SVG is put into the page.
- */
-export function stripExternalStyleReferences(svg: string): string {
-  return svg.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_match, open: string, css: string, close: string) =>
-    open
-    + css
-      .replace(/@import\b[^;{}]*;?/gi, '')
-      .replace(/url\((?!\s*['"]?\s*#)[^)]*\)/gi, 'none')
-    + close);
-}
