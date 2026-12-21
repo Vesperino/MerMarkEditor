@@ -14,13 +14,21 @@ import { sourcePreservingMarkdown } from '../../utils/source-preserving-markdown
 import { VISUAL_PARSE_OPTIONS } from '../../utils/visual-html';
 import type { Tab } from '../../composables/useTabs';
 
-const fs = vi.hoisted(() => ({ write: vi.fn(), read: vi.fn(), rename: vi.fn(), remove: vi.fn() }));
+const fs = vi.hoisted(() => ({ write: vi.fn(), read: vi.fn(), rename: vi.fn(), remove: vi.fn(), stat: vi.fn() }));
 const saveDialog = vi.hoisted(() => vi.fn());
 vi.mock('@tauri-apps/plugin-fs', () => ({
-  writeTextFile: fs.write, readTextFile: fs.read, rename: fs.rename, remove: fs.remove,
+  writeTextFile: fs.write, readTextFile: fs.read, rename: fs.rename, remove: fs.remove, stat: fs.stat,
 }));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(), save: saveDialog }));
 vi.mock('@tauri-apps/plugin-shell', () => ({ open: vi.fn() }));
+
+/** Matches the hidden, randomly named sibling temp file used for atomic saves. */
+const tmpOf = (target: string) => {
+  const cut = target.lastIndexOf('/') + 1;
+  const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return expect.stringMatching(new RegExp(`^${esc(target.slice(0, cut))}\\.${esc(target.slice(cut))}\\.[0-9a-f]{32}\\.tmp$`));
+};
+const createNewOpts = () => expect.objectContaining({ createNew: true });
 
 const source = readFileSync('src/__tests__/fixtures/save-churn.md', 'utf8').replace(/\r\n?/g, '\n');
 const makeEditor = (markdown = source) => new Editor({
@@ -82,6 +90,7 @@ describe('Markdown save round-trip', () => {
     fs.write.mockResolvedValue(undefined);
     fs.rename.mockResolvedValue(undefined);
     fs.remove.mockResolvedValue(undefined);
+    fs.stat.mockRejectedValue(new Error('not found'));
     saveDialog.mockResolvedValue('/test/copy.md');
   });
 
@@ -91,13 +100,13 @@ describe('Markdown save round-trip', () => {
       editor.commands.insertContentAt(1, 'X');
       await saveFile();
       const expected = source.replace('# Sample', '# XSample');
-      expect(fs.write).toHaveBeenLastCalledWith('/test/handbook.md.tmp', expected);
-      expect(fs.rename).toHaveBeenCalledWith('/test/handbook.md.tmp', '/test/handbook.md');
+      expect(fs.write).toHaveBeenLastCalledWith(tmpOf('/test/handbook.md'), expected, createNewOpts());
+      expect(fs.rename).toHaveBeenCalledWith(tmpOf('/test/handbook.md'), '/test/handbook.md');
       expect(tabs.value[0].hasChanges).toBe(false);
       editor.commands.insertContentAt(2, 'Y');
       tabs.value[0].hasChanges = true;
       await saveFile();
-      expect(fs.write).toHaveBeenLastCalledWith('/test/handbook.md.tmp', source.replace('# Sample', '# XYSample'));
+      expect(fs.write).toHaveBeenLastCalledWith(tmpOf('/test/handbook.md'), source.replace('# Sample', '# XYSample'), createNewOpts());
     } finally { editor.destroy(); }
   });
 
@@ -170,7 +179,7 @@ describe('Markdown save round-trip', () => {
     try {
       await session[method]();
       const expectedPath = method === 'saveFileAs' ? '/test/copy.md' : '/test/handbook.md';
-      expect(fs.write).toHaveBeenLastCalledWith(expectedPath + '.tmp', source);
+      expect(fs.write).toHaveBeenLastCalledWith(tmpOf(expectedPath), source, createNewOpts());
       expect(session.tabs.value[0].originalMarkdown).toBe(source);
       expect(session.tabs.value[0].sourceMarkdown).toBe(source);
     } finally { session.editor.destroy(); }
@@ -185,7 +194,7 @@ describe('Markdown save round-trip', () => {
       editor.commands.setContent(markdownToHtml(latest), { parseOptions: VISUAL_PARSE_OPTIONS });
       await saveFile();
       expect(onPreSaveConflict).not.toHaveBeenCalled();
-      expect(fs.write).toHaveBeenLastCalledWith('/test/handbook.md.tmp', latest);
+      expect(fs.write).toHaveBeenLastCalledWith(tmpOf('/test/handbook.md'), latest, createNewOpts());
       expect(tabs.value[0].originalMarkdown).toBe(latest);
     } finally { editor.destroy(); }
   });
@@ -212,13 +221,13 @@ describe('Markdown save round-trip', () => {
         tabs.value[0].content = editor.getHTML();
       });
       await saveFile();
-      expect(fs.write).toHaveBeenLastCalledWith('/test/handbook.md.tmp', source.replace('# Sample', '# XSample'));
+      expect(fs.write).toHaveBeenLastCalledWith(tmpOf('/test/handbook.md'), source.replace('# Sample', '# XSample'), createNewOpts());
       expect(tabs.value[0]).toMatchObject({
         originalMarkdown: source.replace('# Sample', '# XSample'),
         sourceMarkdown: source, hasChanges: true,
       });
       await saveFile();
-      expect(fs.write).toHaveBeenLastCalledWith('/test/handbook.md.tmp', source.replace('# Sample', '# XYSample'));
+      expect(fs.write).toHaveBeenLastCalledWith(tmpOf('/test/handbook.md'), source.replace('# Sample', '# XYSample'), createNewOpts());
       expect(tabs.value[0].hasChanges).toBe(false);
     } finally { editor.destroy(); }
   });
@@ -232,7 +241,7 @@ describe('Markdown save round-trip', () => {
       await saveFile();
       expect(tabs.value[0]).toMatchObject({ originalMarkdown: source, sourceMarkdown: source, hasChanges: true });
       expect(fs.rename).not.toHaveBeenCalled();
-      expect(fs.remove).toHaveBeenCalledWith('/test/handbook.md.tmp');
+      expect(fs.remove).toHaveBeenCalledWith(tmpOf('/test/handbook.md'));
     } finally { editor.destroy(); error.mockRestore(); }
   });
 
@@ -281,7 +290,7 @@ describe('Markdown save round-trip', () => {
       findTabByFilePath: () => undefined, findTabByImageSource: () => undefined, createNewTab: () => '2', switchToTab: async () => {},
     });
     await saveFile();
-    expect(fs.write).toHaveBeenLastCalledWith('/test/source.md.tmp', raw);
+    expect(fs.write).toHaveBeenLastCalledWith(tmpOf('/test/source.md'), raw, createNewOpts());
   });
 
   it('retains unsaved source formatting through code → visual → code', async () => {

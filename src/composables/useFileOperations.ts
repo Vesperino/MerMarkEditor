@@ -1,7 +1,7 @@
 import { ref, computed, type Ref, type ComputedRef } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { readTextFile, writeTextFile, rename, remove } from '@tauri-apps/plugin-fs';
+import { readTextFile, writeTextFile, rename, remove, stat } from '@tauri-apps/plugin-fs';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { markdownToHtml, generateSlug } from '../utils/markdown-converter';
 import { captureMarkdownSave, matchesMarkdownSave, type MarkdownContent, type MarkdownSaveSnapshot } from '../utils/markdown-save';
@@ -229,14 +229,33 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     }
   };
 
+  // Hidden, unpredictable sibling name: the temp file never reuses a path that
+  // already exists and does not show up as `<file>.tmp` in a folder listing.
+  const uniqueTempPath = (filePath: string): string => {
+    const cut = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\')) + 1;
+    const random = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+    return `${filePath.slice(0, cut)}.${filePath.slice(cut)}.${random}.tmp`;
+  };
+
+  // Permission bits of the file being replaced, where the platform reports them.
+  const readFileMode = async (filePath: string): Promise<number | undefined> => {
+    try {
+      const info = await stat(filePath);
+      return typeof info.mode === 'number' ? info.mode & 0o777 : undefined;
+    } catch {
+      return undefined; // new file: nothing to carry over
+    }
+  };
+
   const atomicWriteFile = async (filePath: string, content: string): Promise<void> => {
-    const tmpPath = filePath + '.tmp';
     try {
       markSaveStart?.(filePath);
       if (isMacPlatform() && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
 
+      const tmpPath = uniqueTempPath(filePath);
       try {
-        await writeTextFile(tmpPath, content);
+        const mode = await readFileMode(filePath);
+        await writeTextFile(tmpPath, content, mode === undefined ? { createNew: true } : { createNew: true, mode });
         const written = await readTextFile(tmpPath);
         if (written !== content) {
           throw new Error('Atomic save verification failed: written content does not match');
