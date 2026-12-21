@@ -302,6 +302,8 @@
     </div>
 
     <div class="pdf-preview-area">
+      <!-- The page is written by the app and runs scripts under the same origin, so
+           what keeps it contained is the content policy of the window, not this attribute. -->
       <iframe
         ref="previewFrame"
         class="pdf-preview-frame"
