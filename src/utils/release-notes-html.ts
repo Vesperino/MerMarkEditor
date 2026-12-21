@@ -12,7 +12,7 @@ const ALLOWED_TAGS = [
   'table', 'thead', 'tbody', 'tr', 'th', 'td', 'details', 'summary', 'img',
 ];
 const ALLOWED_ATTR = [
-  'href', 'title', 'class', 'id', 'start', 'colspan', 'rowspan', 'align',
+  'href', 'title', 'class', 'start', 'colspan', 'rowspan', 'align',
   'src', 'alt', 'width', 'height',
 ];
 const WEB_LINK = /^https?:\/\//i;
@@ -51,7 +51,9 @@ function keepOnlyAllowedImages(node: Element): void {
 // The markdown converter keeps a raw HTML block (such as a row of <img>) as an
 // encoded placeholder for the editor. Notes have no editor, so the block is
 // expanded here and then goes through the same allowlist as everything else.
-const SAFE_HTML_BLOCK = /<div[^>]*data-safe-html-block=(["'])(.*?)\1[^>]*>\s*<\/div>/gi;
+// Every character class excludes the quotes and angle brackets, so each attempt stops at the
+// next delimiter and a long run of unfinished tags cannot make the match slow.
+const SAFE_HTML_BLOCK = /<div[^<>"']*data-safe-html-block=(["'])([^<>"']*)\1[^<>"']*>\s*<\/div>/gi;
 
 export function sanitizeReleaseNotesHtml(rawHtml: string): string {
   const html = rawHtml.replace(SAFE_HTML_BLOCK, (_m, _q, encoded: string) => decodeSafeHtmlSource(encoded));
