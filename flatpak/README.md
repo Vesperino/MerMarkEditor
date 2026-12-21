@@ -42,7 +42,7 @@ flatpak-node-generator pnpm pnpm-lock.yaml -o flatpak/node-sources.json \
 
 ## Before every release
 
-1. Tag the release, then put the commit sha of the tag into the `commit:` line of the manifest. Until v0.8.6 exists that line holds a marker, and it is the only value left to fill in.
+1. Tag the release, then put the commit sha of the tag into the `tag:` and `commit:` lines of the manifest.
 2. Add a `<release>` entry to the metainfo.
 3. Regenerate the two sources files if a lockfile changed.
 
