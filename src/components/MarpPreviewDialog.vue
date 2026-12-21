@@ -3,6 +3,7 @@ import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vu
 import { t } from '../i18n';
 import { bundleMarpMathFonts } from '../utils/marp-fonts';
 import { blockWebImagesInHtml } from '../utils/web-images';
+import { dropEmbeddedFramesFromDocument } from '../utils/embedded-frames';
 import { renderDeck, buildStandaloneHtml, splitSlides, useMarpExport, addDeckDiagrams } from '../composables/useMarpExport';
 import { hasDeckDiagrams } from '../utils/deck-diagrams';
 
@@ -40,7 +41,11 @@ watch(deck, async (source) => {
   if (deck.value === source && drawn !== source) drawnDeck.value = { source, ...drawn };
 }, { immediate: true });
 const shownDeck = computed(() => (drawnDeck.value && drawnDeck.value.source === deck.value ? drawnDeck.value : deck.value));
-const srcdoc = computed(() => buildStandaloneHtml({ ...shownDeck.value, html: blockWebImagesInHtml(shownDeck.value.html) }, props.title));
+// Frames, objects and embeds in a deck are never loaded in the app; they are taken out so
+// that the engine does not even open a connection for them. The exported file keeps them.
+const srcdoc = computed(() => dropEmbeddedFramesFromDocument(
+  buildStandaloneHtml({ ...shownDeck.value, html: blockWebImagesInHtml(shownDeck.value.html) }, props.title),
+));
 const fallbackCount = computed(() => Math.max(1, splitSlides(props.markdown).length));
 const renderedCount = ref(fallbackCount.value);
 const slideCount = computed(() => Math.max(1, renderedCount.value));

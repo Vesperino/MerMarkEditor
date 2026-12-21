@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils';
 import MarpLivePreview from '../../components/MarpLivePreview.vue';
 import MarpPreviewDialog from '../../components/MarpPreviewDialog.vue';
 import { setWebImagesEnabled } from '../../utils/web-images';
+import { buildStandaloneHtml, renderDeck } from '../../composables/useMarpExport';
 
 const DECK = '---\nmarp: true\nmath: katex\n---\n\n$x^2$\n\n![pic](https://example.com/a.png)\n\n---\n\nsecond\n';
 
@@ -64,4 +65,47 @@ describe('present dialog draws mermaid blocks', () => {
     spy.mockRestore();
     wrapper.unmount();
   }, 60000);
+});
+
+const FRAME_SELECTOR = 'iframe,frame,frameset,object,embed,applet,portal,fencedframe';
+const FRAMES_DECK = [
+  '---', 'marp: true', '---', '',
+  '# Deck', '',
+  '<iframe src="https://example.com/a.html" width="50" height="30"></iframe>', '',
+  '<iframe src="http://example.com/a.html"></iframe>', '',
+  '<iframe src="//example.com/a.html"></iframe>', '',
+  '<iframe srcdoc="<p>inline</p>"></iframe>', '',
+  '<object data="https://example.com/o.pdf"></object>', '',
+  '<embed src="https://example.com/e.pdf">', '',
+  '---', '',
+  'second slide', '',
+].join('\n');
+
+describe('embedded frames in a deck', () => {
+  it('present dialog: the frame document has no frame, object or embed element', () => {
+    const wrapper = mount(MarpPreviewDialog, { props: { markdown: FRAMES_DECK, title: 'deck' }, attachTo: document.body });
+    const srcdoc = wrapper.find('iframe').attributes('srcdoc')!;
+    const doc = new DOMParser().parseFromString(srcdoc, 'text/html');
+    expect(doc.querySelectorAll(FRAME_SELECTOR).length).toBe(0);
+    expect(srcdoc).not.toMatch(/example\.com/);
+    expect(doc.body.textContent).toContain('second slide');
+    expect(doc.querySelectorAll('svg[data-marpit-svg]').length).toBe(2);
+    expect(wrapper.find('iframe').attributes('sandbox')).toBe('allow-same-origin');
+    wrapper.unmount();
+  });
+
+  it('live preview: no frame, object or embed element reaches the page', () => {
+    const wrapper = mount(MarpLivePreview, { props: { markdown: FRAMES_DECK }, attachTo: document.body });
+    const root = (wrapper.element as HTMLElement).shadowRoot!;
+    expect(root.querySelectorAll(FRAME_SELECTOR).length).toBe(0);
+    expect(root.textContent).toContain('second slide');
+    wrapper.unmount();
+  });
+
+  it('the exported html keeps the deck as written', () => {
+    const html = buildStandaloneHtml(renderDeck(FRAMES_DECK), 'deck');
+    expect(html).toContain('<iframe src="https://example.com/a.html"');
+    expect(html).toContain('<object data="https://example.com/o.pdf">');
+    expect(html).toContain('<embed src="https://example.com/e.pdf"');
+  });
 });

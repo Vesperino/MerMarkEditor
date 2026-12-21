@@ -1,0 +1,77 @@
+/**
+ * Embedding elements (`<iframe>`, `<object>`, `<embed>`, ...) from rendered
+ * Markdown content.
+ *
+ * The app never loads such content: its policy allows frames only from the app
+ * itself and `blob:`, and plugins not at all. A browser engine can still start a
+ * network connection for a frame it then refuses to show (seen as TLS
+ * handshakes to a foreign host on WebView2), so the elements are taken out of
+ * the HTML before it reaches a document. A frame with an inline `srcdoc`, the
+ * app's own address or a `blob:` address is removed as well: a deck has no use
+ * for any of them, and an inline document can contain frames of its own.
+ *
+ * The exported `.html` file keeps the deck as written; only the in-app
+ * rendering uses these functions.
+ */
+
+const EMBEDDING_TAGS = ['iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'portal', 'fencedframe'];
+const EMBEDDING_SELECTOR = EMBEDDING_TAGS.join(',');
+/** A tag can only come out of the parser if its name follows a literal `<`. */
+const EMBEDDING_TAG_START = new RegExp(`<(?:${EMBEDDING_TAGS.join('|')})`, 'i');
+const MAX_PASSES = 4;
+
+function removeEmbeddingElements(root: ParentNode): number {
+  let removed = 0;
+  root.querySelectorAll(EMBEDDING_SELECTOR).forEach(element => {
+    element.remove();
+    removed++;
+  });
+  // The content of a <template> is a separate fragment that selectors do not enter.
+  root.querySelectorAll('template').forEach(template => {
+    removed += removeEmbeddingElements(template.content);
+  });
+  return removed;
+}
+
+function escapeText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * Removes the elements and checks the result by parsing it again: serializing a
+ * tree and parsing the text can produce elements the first tree did not have,
+ * so the output is only accepted once a pass finds nothing left to remove.
+ */
+function clean(html: string, parseAndRemove: (text: string) => { removed: number; text: string }): string {
+  if (!EMBEDDING_TAG_START.test(html)) return html;
+  let current = html;
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    const { removed, text } = parseAndRemove(current);
+    if (removed === 0) return current;
+    current = text;
+  }
+  // Not reached for real input; the text is shown as text rather than passed on.
+  return escapeText(current);
+}
+
+/**
+ * For markup that is inserted into an element of the page (`innerHTML`). It is
+ * parsed as the content of a `<body>` in a document without scripting, which
+ * reads at least every element the page itself would create.
+ */
+export function dropEmbeddedFramesFromFragment(html: string): string {
+  return clean(html, text => {
+    const doc = new DOMParser().parseFromString(`<!DOCTYPE html><html><body>${text}`, 'text/html');
+    return { removed: removeEmbeddingElements(doc), text: doc.body.innerHTML };
+  });
+}
+
+/** For a complete document that is placed in a frame (`srcdoc`). */
+export function dropEmbeddedFramesFromDocument(html: string): string {
+  return clean(html, text => {
+    const doc = new DOMParser().parseFromString(text, 'text/html');
+    const removed = removeEmbeddingElements(doc);
+    const doctype = doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : '';
+    return { removed, text: `${doctype}${doc.documentElement.outerHTML}` };
+  });
+}
