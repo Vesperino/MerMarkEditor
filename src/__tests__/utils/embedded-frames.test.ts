@@ -102,3 +102,71 @@ describe('dropEmbeddedFramesFromDocument', () => {
     expect(dropEmbeddedFramesFromDocument(doc)).toBe(doc);
   });
 });
+
+// A <link> in content can make the engine request an address by itself: prefetch and
+// prerender send a real request even where the page policy forbids the load.
+const linksIn = (html: string): number => {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let count = doc.querySelectorAll('link').length;
+  doc.querySelectorAll('template').forEach(t => { count += t.content.querySelectorAll('link').length; });
+  return count;
+};
+
+const REL_VALUES = [
+  'prefetch', 'prerender', 'preconnect', 'dns-prefetch', 'preload', 'modulepreload',
+  'stylesheet', 'icon', 'manifest', 'alternate', 'canonical', 'next', 'import', 'unknown-value',
+];
+
+const LINKS: Array<[string, string]> = [
+  ...REL_VALUES.map((rel): [string, string] => [`link rel=${rel}`, `<link rel="${rel}" href="https://example.com/x">`]),
+  ['link with no rel', '<link href="https://example.com/x">'],
+  ['upper case name and value', '<LINK REL="PREFETCH" HREF="HTTPS://example.com/x">'],
+  ['several values in one rel', '<link rel="icon prefetch stylesheet" href="https://example.com/x">'],
+  ['unquoted and slash-separated attributes', '<link/rel=prefetch/href=//example.com/x>'],
+  ['protocol-relative address', '<link rel="prefetch" href="//example.com/x">'],
+  ['http address', '<link rel="prerender" href="http://example.com/x">'],
+  ['link with imagesrcset', '<link rel="preload" as="image" imagesrcset="https://example.com/x.png 1x">'],
+  ['link inside a template', '<template><link rel="prefetch" href="https://example.com/x"></template>'],
+  ['link inside a noscript', '<noscript><link rel="prefetch" href="https://example.com/x"></noscript>'],
+  ['link inside an svg', '<svg viewBox="0 0 10 10"><link rel="prefetch" href="https://example.com/x"></svg>'],
+  ['link inside an inline srcdoc frame', '<iframe srcdoc="<link rel=prefetch href=https://example.com/x>"></iframe>'],
+];
+
+describe('links in deck content', () => {
+  it.each(LINKS)('fragment: removes %s', (_name, markup) => {
+    const out = dropEmbeddedFramesFromFragment(`<section><h1>Title</h1>${markup}<p>after</p></section>`);
+    expect(linksIn(`<body>${out}</body>`)).toBe(0);
+    expect(out).toContain('<h1>Title</h1>');
+    expect(out).toContain('<p>after</p>');
+  });
+
+  it.each(LINKS)('document: removes %s', (_name, markup) => {
+    const doc = `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="UTF-8">\n<title>T</title>\n<style>\n.x{color:red}\n</style>\n</head>\n<body>\n<p>one</p>${markup}<p>two</p>\n</body>\n</html>`;
+    const out = dropEmbeddedFramesFromDocument(doc);
+    expect(linksIn(out)).toBe(0);
+    expect(out).toContain('<p>one</p>');
+    expect(out).toContain('<p>two</p>');
+    expect(out).toContain('.x{color:red}');
+  });
+
+  it('removes a link after the closing body and html tags', () => {
+    const out = dropEmbeddedFramesFromDocument('<!DOCTYPE html><html><head></head><body><p>x</p></body></html><link rel="prefetch" href="https://example.com/x">');
+    expect(linksIn(out)).toBe(0);
+  });
+
+  it('removes a link that sits in the head of the document', () => {
+    const out = dropEmbeddedFramesFromDocument('<!DOCTYPE html><html><head><link rel="prerender" href="https://example.com/x"><title>T</title></head><body><p>x</p></body></html>');
+    expect(linksIn(out)).toBe(0);
+    expect(out).toContain('<title>T</title>');
+  });
+
+  it('keeps the text of a link element name and an anchor', () => {
+    const deck = '<p>a &lt;link rel="prefetch"&gt; in text</p><pre><code>&lt;link rel="prefetch" href="x"&gt;</code></pre><a href="https://example.com/">a link</a><linkage-note>kept</linkage-note>';
+    expect(dropEmbeddedFramesFromFragment(deck)).toBe(deck);
+  });
+
+  it('is stable: a second run changes nothing', () => {
+    const once = dropEmbeddedFramesFromFragment('<p>1</p><link rel="prefetch" href="https://example.com/x"><iframe src="https://example.com/"></iframe>');
+    expect(dropEmbeddedFramesFromFragment(once)).toBe(once);
+  });
+});
