@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests/e2e',
+  // The policy checks need the production build served with the policy: pnpm test:e2e:csp
+  testIgnore: '**/e2e/csp/**',
   timeout: 30_000,
   expect: { timeout: 5_000 },
   fullyParallel: false,
