@@ -77,6 +77,22 @@ export interface PdfWatermark {
 }
 
 export type MarginPreset = 'narrow' | 'normal' | 'wide' | 'custom';
+export type PageOrientation = 'portrait' | 'landscape';
+
+/** Only the known values; anything else (old or damaged storage) is portrait. */
+export function pageOrientation(settings: Pick<PdfSettings, 'orientation'>): PageOrientation {
+  return settings.orientation === 'landscape' ? 'landscape' : 'portrait';
+}
+
+/**
+ * The value of the CSS `size` property for the chosen paper and orientation.
+ * Paged.js reads the paper name case-sensitively and only knows `letter` in
+ * lower case when an orientation follows it (`A4`, `A3` stay as they are).
+ */
+export function pageSizeCss(settings: Pick<PdfSettings, 'pageSize' | 'orientation'>): string {
+  if (pageOrientation(settings) !== 'landscape') return settings.pageSize;
+  return `${settings.pageSize === 'Letter' ? 'letter' : settings.pageSize} landscape`;
+}
 
 export interface CustomMargins {
   top: number;
@@ -93,6 +109,7 @@ export interface PdfSettings {
   customMarginMm: number;
   customMargins: CustomMargins;
   pageSize: 'A4' | 'Letter' | 'A3';
+  orientation: PageOrientation;
   fontFamily: string;
   headingFontFamily: string;
   accentColor: string;
@@ -117,6 +134,7 @@ export const PDF_SETTINGS_DEFAULTS: PdfSettings = {
   customMarginMm: 18,
   customMargins: { top: 18, right: 18, bottom: 22, left: 18 },
   pageSize: 'A4',
+  orientation: 'portrait',
   fontFamily: 'charter',
   headingFontFamily: 'charter',
   accentColor: '#14b8a6',
@@ -367,7 +385,7 @@ export function buildPrintDocument(
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 @page {
-  size: ${settings.pageSize};
+  size: ${pageSizeCss(settings)};
   margin: ${m.top} ${m.right} ${m.bottom} ${m.left};
   ${marginBoxes}
 }
@@ -399,6 +417,7 @@ function migrateSettings(parsed: Partial<PdfSettings>): PdfSettings {
     watermark: { ...PDF_SETTINGS_DEFAULTS.watermark, ...(parsed.watermark ?? {}) },
     customMargins: { ...PDF_SETTINGS_DEFAULTS.customMargins, ...(parsed.customMargins ?? {}) },
   };
+  out.orientation = pageOrientation(out);
   if (FONT_LEGACY_MIGRATION[out.fontFamily]) {
     out.fontFamily = FONT_LEGACY_MIGRATION[out.fontFamily];
   }
@@ -454,7 +473,7 @@ export async function printDocument(doc: string, settings: PdfSettings, meta: Do
   // Inside the viewport: WebKit stalls animation frames of off-screen frames,
   // and Paged.js lays pages out on them.
   iframe.style.cssText =
-    'position:fixed;top:0;left:0;width:210mm;height:297mm;border:none;opacity:0;pointer-events:none;';
+    `position:fixed;top:0;left:0;${pageOrientation(settings) === 'landscape' ? 'width:297mm;height:210mm' : 'width:210mm;height:297mm'};border:none;opacity:0;pointer-events:none;`;
   document.body.appendChild(iframe);
 
   if (!isChromiumWebview) {
@@ -462,7 +481,7 @@ export async function printDocument(doc: string, settings: PdfSettings, meta: Do
       await paginatePrintDocument(iframe, doc, settings, meta);
       const paged = iframe.contentDocument!;
       await inlineBlobImages(paged);
-      await invoke('print_document', { html: serializePaged(paged), pageSize: settings.pageSize });
+      await invoke('print_document', { html: serializePaged(paged), pageSize: settings.pageSize, orientation: pageOrientation(settings) });
     } finally {
       iframe.remove();
     }

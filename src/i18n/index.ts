@@ -698,6 +698,9 @@ export interface Translations {
   pdfMarginBottom: string;
   pdfMarginLeft: string;
   pdfPageSize: string;
+  pdfOrientation: string;
+  pdfOrientationPortrait: string;
+  pdfOrientationLandscape: string;
   pdfBodyFont: string;
   pdfHeadingFont: string;
   pdfFontGroupSerif: string;

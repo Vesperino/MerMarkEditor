@@ -1,5 +1,6 @@
 import { Marp } from '@marp-team/marp-core';
 import { normalizeMathForMarp } from '../utils/math';
+import { DECK_DIAGRAM_CSS, renderDeckDiagrams, type DiagramRenderer } from '../utils/deck-diagrams';
 import { save } from '@tauri-apps/plugin-dialog';
 import { writeTextFile } from '@tauri-apps/plugin-fs';
 
@@ -54,6 +55,13 @@ export function renderDeck(markdown: string, marp?: MarpRenderer): MarpRenderRes
   return { html, css };
 }
 
+/** Draws the deck's mermaid blocks as static SVG; a block that fails to draw stays a code block. */
+export async function addDeckDiagrams(deck: MarpRenderResult, render?: DiagramRenderer): Promise<MarpRenderResult> {
+  const html = await renderDeckDiagrams(deck.html, render);
+  if (html === deck.html) return deck;
+  return { html, css: `${deck.css}\n${DECK_DIAGRAM_CSS}` };
+}
+
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -87,7 +95,7 @@ export function useMarpExport() {
 
     if (!filePath) return;
 
-    const deck = renderDeck(markdown);
+    const deck = await addDeckDiagrams(renderDeck(markdown));
     await writeTextFile(filePath, buildStandaloneHtml(deck, title));
   }
 

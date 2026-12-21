@@ -94,3 +94,30 @@ describe('Current Editor PDF preset', () => {
     wrapper.unmount();
   });
 });
+
+describe('PdfExportDialog orientation', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('offers portrait and landscape, portrait first and selected', () => {
+    const wrapper = mount(PdfExportDialog, { props: { contentHtml: CONTENT_HTML } });
+    const select = wrapper.find('[data-testid="pdf-orientation"]');
+    expect(select.exists()).toBe(true);
+    expect(select.findAll('option').map(o => o.attributes('value'))).toEqual(['portrait', 'landscape']);
+    expect((select.element as HTMLSelectElement).value).toBe('portrait');
+  });
+
+  it('saves landscape to localStorage on print', async () => {
+    const wrapper = mount(PdfExportDialog, { props: { contentHtml: CONTENT_HTML } });
+    await wrapper.find('[data-testid="pdf-orientation"]').setValue('landscape');
+    await wrapper.find('[data-testid="pdf-confirm"]').trigger('click');
+    expect(JSON.parse(localStorage.getItem('mermark.pdfSettings')!).orientation).toBe('landscape');
+  });
+
+  it('restores a saved landscape choice', () => {
+    localStorage.setItem('mermark.pdfSettings', JSON.stringify({ orientation: 'landscape' }));
+    const wrapper = mount(PdfExportDialog, { props: { contentHtml: CONTENT_HTML } });
+    expect((wrapper.find('[data-testid="pdf-orientation"]').element as HTMLSelectElement).value).toBe('landscape');
+  });
+});

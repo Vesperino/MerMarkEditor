@@ -246,11 +246,28 @@ fn get_all_windows(app: tauri::AppHandle) -> Vec<String> {
         .collect()
 }
 
+/// Page orientation of a print request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PageOrientation {
+    Portrait,
+    Landscape,
+}
+
+/// Reads the orientation sent with a print request. A caller that sends none
+/// gets portrait; only the two known values are accepted.
+fn parse_page_orientation(value: Option<&str>) -> Result<PageOrientation, String> {
+    match value {
+        None | Some("portrait") => Ok(PageOrientation::Portrait),
+        Some("landscape") => Ok(PageOrientation::Landscape),
+        Some(_) => Err("unknown page orientation".to_string()),
+    }
+}
+
 /// WebKitGTK lays pages out from the GtkPageSetup, not CSS `@page`, so the paper
 /// size must reach the print operation. Paged.js has already drawn the margins,
 /// headers and footers inside each page, so the setup adds no margins (#163).
 #[cfg(target_os = "linux")]
-fn print_with_page_setup(window: &tauri::WebviewWindow, page_size: String) {
+fn print_with_page_setup(window: &tauri::WebviewWindow, page_size: String, orientation: PageOrientation) {
     let owner = window.clone();
     let _ = window.with_webview(move |webview| {
         use gtk::prelude::*;
@@ -263,6 +280,10 @@ fn print_with_page_setup(window: &tauri::WebviewWindow, page_size: String) {
             _ => "iso_a4",
         };
         setup.set_paper_size(&gtk::PaperSize::new(Some(paper)));
+        setup.set_orientation(match orientation {
+            PageOrientation::Landscape => gtk::PageOrientation::Landscape,
+            PageOrientation::Portrait => gtk::PageOrientation::Portrait,
+        });
         setup.set_top_margin(0.0, gtk::Unit::Mm);
         setup.set_right_margin(0.0, gtk::Unit::Mm);
         setup.set_bottom_margin(0.0, gtk::Unit::Mm);
@@ -287,7 +308,8 @@ fn print_with_page_setup(window: &tauri::WebviewWindow, page_size: String) {
 /// load JS injection (which rendered blank). `async` keeps window creation off
 /// the main thread, since creating a webview from a sync command can deadlock.
 #[tauri::command]
-async fn print_document(app: tauri::AppHandle, html: String, page_size: String) -> Result<(), String> {
+async fn print_document(app: tauri::AppHandle, html: String, page_size: String, orientation: Option<String>) -> Result<(), String> {
+    let orientation = parse_page_orientation(orientation.as_deref())?;
     *app.state::<PrintHtmlState>().0.lock().unwrap() = Some(html);
 
     if let Some(existing) = app.get_webview_window(PRINT_WINDOW_LABEL) {
@@ -313,10 +335,10 @@ async fn print_document(app: tauri::AppHandle, html: String, page_size: String) 
         .on_page_load(move |window, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                 #[cfg(target_os = "linux")]
-                print_with_page_setup(&window, page_size.clone());
+                print_with_page_setup(&window, page_size.clone(), orientation);
                 #[cfg(not(target_os = "linux"))]
                 {
-                    let _ = &page_size;
+                    let _ = (&page_size, orientation);
                     let _ = window.print();
                 }
             }
@@ -1391,6 +1413,16 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn page_orientation_defaults_to_portrait_and_accepts_only_known_values() {
+        assert_eq!(parse_page_orientation(None), Ok(PageOrientation::Portrait));
+        assert_eq!(parse_page_orientation(Some("portrait")), Ok(PageOrientation::Portrait));
+        assert_eq!(parse_page_orientation(Some("landscape")), Ok(PageOrientation::Landscape));
+        for bad in ["", "Landscape", "LANDSCAPE", " landscape", "reverse-landscape", "sideways", "landscape\0"] {
+            assert!(parse_page_orientation(Some(bad)).is_err(), "{bad:?} must be refused");
+        }
+    }
 
     #[test]
     fn print_page_is_served_with_a_policy_that_allows_no_scripts() {

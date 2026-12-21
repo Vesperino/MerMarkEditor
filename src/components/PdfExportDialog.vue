@@ -121,6 +121,13 @@
               <option value="A3">A3</option>
             </select>
           </label>
+          <label class="pdf-label">
+            {{ t.pdfOrientation }}
+            <select v-model="settings.orientation" class="pdf-select" data-testid="pdf-orientation">
+              <option value="portrait">{{ t.pdfOrientationPortrait }}</option>
+              <option value="landscape">{{ t.pdfOrientationLandscape }}</option>
+            </select>
+          </label>
         </div>
 
         <div v-if="activeTab === 'typography'" class="pdf-fields">

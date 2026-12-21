@@ -132,10 +132,10 @@ test('printing sends the paginated layout to WebKit and the native document to C
   const chart = frame.locator('img[alt="Chart"]');
   await expect(chart).toHaveJSProperty('naturalWidth', 1);
   await page.evaluate(() => {
-    const w = window as unknown as { printed?: { cmd: string; html: string; pageSize?: string }; __TAURI_INTERNALS__: { invoke: (cmd: string, args: Record<string, unknown>) => unknown } };
+    const w = window as unknown as { printed?: { cmd: string; html: string; pageSize?: string; orientation?: string }; __TAURI_INTERNALS__: { invoke: (cmd: string, args: Record<string, unknown>) => unknown } };
     const invoke = w.__TAURI_INTERNALS__.invoke;
     w.__TAURI_INTERNALS__.invoke = (cmd, args) => {
-      if (cmd === 'print_document') w.printed = { cmd, html: args.html as string, pageSize: args.pageSize as string };
+      if (cmd === 'print_document') w.printed = { cmd, html: args.html as string, pageSize: args.pageSize as string, orientation: args.orientation as string };
       return invoke(cmd, args);
     };
     const append = Node.prototype.appendChild;
@@ -159,6 +159,7 @@ test('printing sends the paginated layout to WebKit and the native document to C
   }
   expect(printed.cmd).toBe('print_document');
   expect(printed.pageSize).toBe('A4');
+  expect(printed.orientation).toBe('portrait');
   expect(printed.html).not.toContain('<script');
   expect(printed.html).not.toContain('pagedjs-content');
   const sheet = await page.context().newPage();
@@ -183,4 +184,31 @@ test('printing sends the paginated layout to WebKit and the native document to C
   expect(await marginTexts(sheet)).toEqual(expectedPages(3, n => ({
     'top-left': 'report', 'top-right': 'Confidential', 'bottom-left': '/docs/report.md', 'bottom-right': `${n}/3`,
   })));
+});
+
+test('landscape orientation lays the pages out wide, with margins, header and footer intact', async ({ page }) => {
+  const frame = await open(page, threePages, {});
+  const size = () => frame.locator('.pagedjs_page').first().evaluate(el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; });
+  await expect.poll(async () => (await size()).h).toBeGreaterThan((await size()).w);
+
+  await page.getByTestId('pdf-orientation').selectOption('landscape');
+  await expect.poll(async () => { const s = await size(); return s.w > s.h; }).toBe(true);
+  const s = await size();
+  // A4: 297 x 210 mm at 96 dpi
+  expect(Math.abs(s.w / 96 * 25.4 - 297)).toBeLessThan(1);
+  expect(Math.abs(s.h / 96 * 25.4 - 210)).toBeLessThan(1);
+  await expect.poll(() => marginTexts(frame)).toEqual(expectedPages(3, n => ({
+    'top-left': 'report', 'top-right': 'Confidential', 'bottom-left': '/docs/report.md', 'bottom-right': `${n}/3`,
+  })));
+  const area = await frame.locator('.pagedjs_area').first().evaluate(el => el.getBoundingClientRect().width / 96 * 25.4);
+  expect(area).toBeGreaterThan(250);
+
+  await page.getByTestId('pdf-page-size').selectOption('Letter');
+  await expect.poll(async () => { const t = await size(); return Math.round(t.w / 96 * 25.4 * 10) / 10; }).toBe(279.4);
+});
+
+test('a saved landscape choice is used when the dialog opens', async ({ page }) => {
+  const frame = await open(page, threePages, { orientation: 'landscape' });
+  await expect(page.getByTestId('pdf-orientation')).toHaveValue('landscape');
+  await expect.poll(() => frame.locator('.pagedjs_page').first().evaluate(el => el.getBoundingClientRect().width > el.getBoundingClientRect().height)).toBe(true);
 });
