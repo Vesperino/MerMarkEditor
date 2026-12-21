@@ -2,7 +2,7 @@
 import { ref, watch, onMounted } from 'vue';
 import { Marp } from '@marp-team/marp-core';
 import { renderDeck } from '../composables/useMarpExport';
-import { blockWebImagesInHtml } from '../utils/web-images';
+import { blockWebImagesInHtml, blockedImagesAsMarkdown } from '../utils/web-images';
 
 const props = defineProps<{ markdown: string }>();
 
@@ -20,7 +20,7 @@ function render() {
   let body = '';
   let css = '';
   try {
-    const deck = renderDeck(props.markdown || '', safeMarp);
+    const deck = renderDeck(blockedImagesAsMarkdown(props.markdown || ''), safeMarp);
     body = blockWebImagesInHtml(deck.html);
     css = deck.css;
   } catch {
