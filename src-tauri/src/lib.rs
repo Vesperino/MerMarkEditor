@@ -10,6 +10,7 @@ use font_kit::source::SystemSource;
 mod ai;
 mod flatpak;
 mod git;
+mod navigation;
 mod portable;
 #[cfg(target_os = "macos")]
 mod macos_documents;
@@ -266,7 +267,7 @@ async fn print_document(app: tauri::AppHandle, html: String, page_size: String) 
     };
     let url = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
 
-    WebviewWindowBuilder::new(&app, PRINT_WINDOW_LABEL, WebviewUrl::CustomProtocol(url))
+    let builder = WebviewWindowBuilder::new(&app, PRINT_WINDOW_LABEL, WebviewUrl::CustomProtocol(url))
         .title("MerMark — Print / PDF")
         .inner_size(900.0, 1100.0)
         .center()
@@ -283,7 +284,8 @@ async fn print_document(app: tauri::AppHandle, html: String, page_size: String) 
                     let _ = window.print();
                 }
             }
-        })
+        });
+    navigation::guard_window(builder, navigation::dev_url_for_build(&app))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -1008,7 +1010,7 @@ async fn create_new_window(app: tauri::AppHandle, file_path: Option<String>) -> 
         None => "index.html".to_string()
     };
 
-    let window = WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         &app,
         &window_label,
         WebviewUrl::App(url.into())
@@ -1016,9 +1018,10 @@ async fn create_new_window(app: tauri::AppHandle, file_path: Option<String>) -> 
     .title("MerMark Editor")
     .inner_size(1200.0, 800.0)
     .resizable(true)
-    .center()
-    .build()
-    .map_err(|e| e.to_string())?;
+    .center();
+    let window = navigation::guard_window(builder, navigation::dev_url_for_build(&app))
+        .build()
+        .map_err(|e| e.to_string())?;
 
     #[cfg(any(windows, target_os = "linux"))]
     selection_menu::install(&window);
@@ -1224,6 +1227,13 @@ pub fn run() {
             ai_image_save
         ])
         .setup(|app| {
+            // The main window is built here, not from the config, so that it gets
+            // the same navigation rules as every other window.
+            if let Some(config) = app.config().app.windows.first().cloned() {
+                let builder = WebviewWindowBuilder::from_config(app.handle(), &config)?;
+                navigation::guard_window(builder, navigation::dev_url_for_build(app.handle())).build()?;
+            }
+
             if let Some(path) = std::env::args().nth(1).filter(|path| is_supported_markdown_path(path)) {
                 app.state::<Mutex<PendingOpenFiles>>().lock().unwrap().push(path);
             }

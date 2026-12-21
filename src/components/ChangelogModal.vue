@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { markdownToHtml } from '../utils/markdown-converter';
+import { sanitizeReleaseNotesHtml, releaseNotesLinkFromClick } from '../utils/release-notes-html';
 import { useI18n } from '../i18n';
 import { getAll, type ReleaseEntry } from '../services/releaseNotes';
 import '../styles/release-notes.css';
@@ -11,7 +12,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: [];
+  linkClick: [href: string];
 }>();
+
+const onNotesClick = (event: MouseEvent) => {
+  const href = releaseNotesLinkFromClick(event);
+  if (href) emit('linkClick', href);
+};
 
 const { t } = useI18n();
 const entries = ref<ReleaseEntry[]>([]);
@@ -39,7 +46,7 @@ const selectedEntry = computed<ReleaseEntry | null>(() =>
 );
 
 const renderedHtml = computed(() =>
-  selectedEntry.value ? markdownToHtml(selectedEntry.value.markdown) : '',
+  selectedEntry.value ? sanitizeReleaseNotesHtml(markdownToHtml(selectedEntry.value.markdown)) : '',
 );
 </script>
 
@@ -73,6 +80,7 @@ const renderedHtml = computed(() =>
             v-if="selectedEntry"
             class="release-notes-content"
             v-html="renderedHtml"
+            @click="onNotesClick"
           ></div>
           <div v-else class="changelog-empty">{{ t.noReleaseNotesForBuild }}</div>
         </section>

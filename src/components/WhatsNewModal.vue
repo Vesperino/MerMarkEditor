@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { getVersion } from '@tauri-apps/api/app';
 import { markdownToHtml } from '../utils/markdown-converter';
+import { sanitizeReleaseNotesHtml, releaseNotesLinkFromClick } from '../utils/release-notes-html';
 import { useI18n } from '../i18n';
 import { getCurrent } from '../services/releaseNotes';
 import '../styles/release-notes.css';
@@ -11,12 +12,18 @@ const { t } = useI18n();
 const emit = defineEmits<{
   close: [];
   openChangelog: [];
+  linkClick: [href: string];
 }>();
+
+const onNotesClick = (event: MouseEvent) => {
+  const href = releaseNotesLinkFromClick(event);
+  if (href) emit('linkClick', href);
+};
 
 const appVersion = ref('');
 const markdown = ref<string | null>(null);
 
-const renderedHtml = computed(() => (markdown.value ? markdownToHtml(markdown.value) : ''));
+const renderedHtml = computed(() => (markdown.value ? sanitizeReleaseNotesHtml(markdownToHtml(markdown.value)) : ''));
 
 const handleKeydown = (e: KeyboardEvent) => {
   if (e.key === 'Escape') emit('close');
@@ -52,7 +59,7 @@ onUnmounted(() => {
       </div>
 
       <div class="whats-new-body">
-        <div v-if="markdown" class="release-notes-content" v-html="renderedHtml"></div>
+        <div v-if="markdown" class="release-notes-content" v-html="renderedHtml" @click="onNotesClick"></div>
         <div v-else class="whats-new-empty">{{ t.noReleaseNotesForBuild }}</div>
       </div>
       <div class="whats-new-footer">

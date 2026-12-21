@@ -2,6 +2,7 @@
 import { ref, watch, onMounted } from 'vue';
 import { Marp } from '@marp-team/marp-core';
 import { renderDeck } from '../composables/useMarpExport';
+import { bundleMarpMathFonts } from '../utils/marp-fonts';
 
 const props = defineProps<{ markdown: string }>();
 
@@ -21,7 +22,7 @@ function render() {
   try {
     const deck = renderDeck(props.markdown || '', safeMarp);
     body = deck.html;
-    css = deck.css;
+    css = bundleMarpMathFonts(deck.css);
   } catch {
     body = '<p style="padding:16px;color:#a33">Nie udało się wyrenderować slajdów.</p>';
   }

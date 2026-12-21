@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { markdownToHtml } from '../utils/markdown-converter';
+import { sanitizeReleaseNotesHtml, releaseNotesLinkFromClick } from '../utils/release-notes-html';
 import { useI18n } from '../i18n';
 
 const { t } = useI18n();
@@ -23,13 +24,19 @@ const notesExpanded = ref(true);
 
 const notesHtml = computed(() => {
   if (!props.notes) return '';
-  return markdownToHtml(props.notes);
+  return sanitizeReleaseNotesHtml(markdownToHtml(props.notes));
 });
 
 const emit = defineEmits<{
   close: [];
   update: [];
+  linkClick: [href: string];
 }>();
+
+const onNotesClick = (event: MouseEvent) => {
+  const href = releaseNotesLinkFromClick(event);
+  if (href) emit('linkClick', href);
+};
 </script>
 
 <template>
@@ -52,7 +59,7 @@ const emit = defineEmits<{
             </svg>
             <span>{{ t.whatsNew || "What's new" }}</span>
           </button>
-          <div v-show="notesExpanded" class="update-notes whats-new-content" v-html="notesHtml"></div>
+          <div v-show="notesExpanded" class="update-notes whats-new-content" v-html="notesHtml" @click="onNotesClick"></div>
         </div>
         <div v-if="isUpdating" class="update-progress">
           <p>{{ t.downloadingUpdate }}</p>

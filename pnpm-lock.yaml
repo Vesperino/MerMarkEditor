@@ -146,6 +146,9 @@ importers:
       docx:
         specifier: ^9.6.1
         version: 9.6.1
+      dompurify:
+        specifier: ^3.4.17
+        version: 3.4.17
       github-slugger:
         specifier: ^2.0.0
         version: 2.0.0
