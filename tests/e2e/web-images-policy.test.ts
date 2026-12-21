@@ -104,7 +104,14 @@ test.describe('web images off: nothing is requested', () => {
     await page.getByRole('combobox', { name: 'Command Palette' }).fill('Live preview');
     await page.keyboard.press('Enter');
     await page.waitForTimeout(2000);
+    // Live preview: images are shown as images, never as raw Markdown text.
+    const live = await page.locator('.marp-live').first().evaluate((el) => ({ text: (el as HTMLElement).innerText ?? '', imgs: el.querySelectorAll('img').length }));
+    expect(live.text).not.toContain('![');
+    expect(live.text).not.toContain('data:image');
     await present(page);
+    const frameText = await page.evaluate(() => (document.querySelector('.marp-frame') as HTMLIFrameElement).contentDocument?.body.innerText ?? '');
+    expect(frameText).not.toContain('![');
+    expect(frameText).not.toContain('data:image');
     expect(ids(requested)).toEqual([]);
   });
 
