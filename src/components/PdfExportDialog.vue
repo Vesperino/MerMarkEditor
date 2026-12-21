@@ -121,7 +121,7 @@
               <option value="A3">A3</option>
             </select>
           </label>
-          <label class="pdf-label">
+          <label v-if="orientationSupported" class="pdf-label">
             {{ t.pdfOrientation }}
             <select v-model="settings.orientation" class="pdf-select" data-testid="pdf-orientation">
               <option value="portrait">{{ t.pdfOrientationPortrait }}</option>
@@ -340,6 +340,7 @@ import {
   buildPrintDocument,
   paginatePrintDocument,
   printDocument,
+  isPageOrientationSupported,
   SYSTEM_FONTS,
   getFontStack,
   type PdfSettings,
@@ -367,6 +368,7 @@ type TabId = 'layout' | 'typography' | 'header' | 'toc' | 'watermark';
 
 const activeTab = ref<TabId>('layout');
 const previewFrame = ref<HTMLIFrameElement | null>(null);
+const orientationSupported = isPageOrientationSupported();
 const settings = reactive<PdfSettings>(loadPdfSettings());
 const editorStyle = useDocumentStyle('light');
 let applyingStyle = false;

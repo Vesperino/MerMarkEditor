@@ -10,6 +10,7 @@ import { renderMathNodes } from '../utils/math';
 import { DOM_SELECTORS } from '../constants';
 import { anchorTargetsToExportIds } from '../utils/anchor-target';
 import { t } from '../i18n';
+import { isMacPlatform } from '../utils/platform';
 import { paginate, serializePaged, type MarginBox } from '../utils/paged-media';
 
 export type FontCategory = 'serif' | 'sans' | 'mono';
@@ -80,8 +81,21 @@ export type MarginPreset = 'narrow' | 'normal' | 'wide' | 'custom';
 export type PageOrientation = 'portrait' | 'landscape';
 
 /** Only the known values; anything else (old or damaged storage) is portrait. */
-export function pageOrientation(settings: Pick<PdfSettings, 'orientation'>): PageOrientation {
+function storedOrientation(settings: Pick<PdfSettings, 'orientation'>): PageOrientation {
   return settings.orientation === 'landscape' ? 'landscape' : 'portrait';
+}
+
+/**
+ * The macOS print path hands the page to `window.print()`, which ignores the
+ * orientation, so the choice is only offered where the native print path honours it.
+ */
+export function isPageOrientationSupported(): boolean {
+  return !isMacPlatform();
+}
+
+/** The orientation the page is laid out and printed in; always portrait where it cannot be chosen. */
+export function pageOrientation(settings: Pick<PdfSettings, 'orientation'>): PageOrientation {
+  return isPageOrientationSupported() ? storedOrientation(settings) : 'portrait';
 }
 
 /**
@@ -417,7 +431,7 @@ function migrateSettings(parsed: Partial<PdfSettings>): PdfSettings {
     watermark: { ...PDF_SETTINGS_DEFAULTS.watermark, ...(parsed.watermark ?? {}) },
     customMargins: { ...PDF_SETTINGS_DEFAULTS.customMargins, ...(parsed.customMargins ?? {}) },
   };
-  out.orientation = pageOrientation(out);
+  out.orientation = storedOrientation(out);
   if (FONT_LEGACY_MIGRATION[out.fontFamily]) {
     out.fontFamily = FONT_LEGACY_MIGRATION[out.fontFamily];
   }
