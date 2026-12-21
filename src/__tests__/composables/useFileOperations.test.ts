@@ -251,6 +251,19 @@ describe('useFileOperations', () => {
       expect(tabs.value[0].hasChanges).toBe(true);
     });
 
+    it('reports a failed save to the host and keeps the tab unsaved', async () => {
+      mockIsLinuxPlatform.mockReturnValue(true);
+      mockInvoke.mockRejectedValue(new Error('forbidden path'));
+      const filePath = '/home/u/.notes/file.md';
+      const { options, tabs } = makeOptions({ filePath });
+      const onSaveError = vi.fn();
+
+      await useFileOperations({ ...options, onSaveError }).saveFile();
+
+      expect(onSaveError).toHaveBeenCalledWith(filePath, expect.any(Error));
+      expect(tabs.value[0].hasChanges).toBe(true);
+    });
+
     it('writes to .tmp file first, then renames to final path', async () => {
       // readTextFile is called twice: once for .tmp verification, once for pre-save conflict check
       mockReadTextFile.mockImplementation(async (path: string) => {
