@@ -1,7 +1,7 @@
 import { ref, computed, type Ref, type ComputedRef } from 'vue';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { readTextFile, writeTextFile, rename, remove } from '@tauri-apps/plugin-fs';
+import { readTextFile } from '@tauri-apps/plugin-fs';
 import { open as openExternal } from '@tauri-apps/plugin-shell';
 import { markdownToHtml, generateSlug } from '../utils/markdown-converter';
 import { captureMarkdownSave, matchesMarkdownSave, type MarkdownContent, type MarkdownSaveSnapshot } from '../utils/markdown-save';
@@ -12,6 +12,7 @@ import { findAnchorElement } from '../utils/anchor-target';
 import { aiCommands } from '../services/aiCommands';
 import type { Tab, TabImage } from './useTabs';
 import { EMPTY_TAB_CONTENT, DEFAULT_FILE_NAME, DOM_SELECTORS, LARGE_FILE_CHAR_THRESHOLD } from '../constants';
+import { atomicWriteText } from '../utils/atomic-write';
 
 export interface UseFileOperationsOptions {
   tabs: Ref<Tab[]>;
@@ -55,6 +56,12 @@ export interface UseFileOperationsReturn {
   openFileFromPath: (filePath: string) => Promise<void>;
   saveFile: () => Promise<void>;
   saveFileAs: () => Promise<void>;
+  /** Saves a tab's captured content to `filePath` through the same path as Ctrl+S:
+   *  on-disk change check (asks the user on a conflict), atomic write, tab state update.
+   *  Resolves to false when the user cancelled or chose the on-disk version. Rejects when the write fails. */
+  saveTabToPath: (tab: Tab, filePath: string, snapshot: MarkdownSaveSnapshot) => Promise<boolean>;
+  /** Timer-driven save: never shows a dialog; skips the write (false) when the file changed on disk. */
+  autoSaveTabToPath: (tab: Tab, filePath: string, snapshot: MarkdownSaveSnapshot) => Promise<boolean>;
   handleLinkClick: (href: string) => void;
   confirmExternalLink: () => Promise<void>;
   cancelExternalLink: () => void;
@@ -218,7 +225,13 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
 
   // Returns disk content if a conflict is detected, null otherwise.
   const checkPreSaveConflict = async (filePath: string, originalMarkdown: string | null): Promise<string | null> => {
-    if (!originalMarkdown || !onPreSaveConflict) return null;
+    if (!onPreSaveConflict) return null;
+    return readChangedDiskContent(filePath, originalMarkdown);
+  };
+
+  // Disk content when it differs from what the tab last loaded or saved.
+  const readChangedDiskContent = async (filePath: string, originalMarkdown: string | null): Promise<string | null> => {
+    if (originalMarkdown === null) return null; // never loaded or saved: nothing to compare
     try {
       const currentDiskContent = await readTextFile(filePath);
       // Normalize line endings for comparison
@@ -231,22 +244,10 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
   };
 
   const atomicWriteFile = async (filePath: string, content: string): Promise<void> => {
-    const tmpPath = filePath + '.tmp';
     try {
       markSaveStart?.(filePath);
       if (isMacPlatform() && await invoke<boolean>('save_scoped_document', { filePath, content })) return;
-
-      try {
-        await writeTextFile(tmpPath, content);
-        const written = await readTextFile(tmpPath);
-        if (written !== content) {
-          throw new Error('Atomic save verification failed: written content does not match');
-        }
-        await rename(tmpPath, filePath);
-      } catch (error) {
-        try { await remove(tmpPath); } catch { /* temp file may not exist */ }
-        throw error;
-      }
+      await atomicWriteText(filePath, content);
     } finally {
       markSaveEnd?.(filePath, content);
     }
@@ -258,11 +259,21 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
       : { html: tab.id === activeTabId.value ? getEditorHtml() : tab.content };
   };
 
-  const writeAndUpdateTab = async (filePath: string, tab: Tab, initial: MarkdownSaveSnapshot): Promise<boolean> => {
+  // `unattended` is for timer-driven saves: no dialog is ever shown. When the file
+  // changed on disk the write is skipped (returns false) and the tab stays dirty,
+  // so the external-change handling or the next manual save deals with it.
+  const writeAndUpdateTab = async (
+    filePath: string,
+    tab: Tab,
+    initial: MarkdownSaveSnapshot,
+    unattended = false,
+  ): Promise<boolean> => {
     let snapshot = initial;
     let markdown = snapshot.markdown;
     let mergedContentApplied = false;
-    if (onPreSaveConflict) {
+    if (unattended) {
+      if (await readChangedDiskContent(filePath, initial.originalMarkdown) !== null) return false;
+    } else if (onPreSaveConflict) {
       const diskContent = await checkPreSaveConflict(filePath, initial.originalMarkdown);
       if (diskContent !== null) {
         const decision = await onPreSaveConflict(filePath, diskContent, markdown);
@@ -297,6 +308,12 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     onAfterSave?.(filePath, markdown);
     return true;
   };
+
+  const saveTabToPath = (tab: Tab, filePath: string, snapshot: MarkdownSaveSnapshot): Promise<boolean> =>
+    writeAndUpdateTab(filePath, tab, snapshot);
+
+  const autoSaveTabToPath = (tab: Tab, filePath: string, snapshot: MarkdownSaveSnapshot): Promise<boolean> =>
+    writeAndUpdateTab(filePath, tab, snapshot, true);
 
   const saveFile = async (): Promise<void> => {
     try {
@@ -557,6 +574,8 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
     openFileFromPath,
     saveFile,
     saveFileAs,
+    saveTabToPath,
+    autoSaveTabToPath,
     handleLinkClick,
     confirmExternalLink,
     cancelExternalLink,

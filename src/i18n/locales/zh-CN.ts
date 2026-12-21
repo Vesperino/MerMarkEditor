@@ -728,6 +728,8 @@ const zhCN: Translations = {
   marpSeedSubtitle: '副标题',
 
   // Git bar (opt-in, manual)
+  webImagesSetting: '加载网络图片',
+  webImagesSettingHint: '关闭后，不会请求来自互联网的图片（http/https 及其他网络地址），而是显示带有该地址的占位图，并在整个窗口中阻止图片请求。Markdown 内容不会改变，导出的文件会保留原始地址。重新开启后，需要重新加载窗口或重启应用才会完全生效。',
   gitBarSetting: 'Git 工具栏',
   gitBarSettingHint: '在侧边栏显示分支以及“同步”“提交”“推送”。不会自动执行任何操作：在您点击之前，不会进行拉取、更新、提交或推送。',
   gitBarSettingTrust: '仅对您信任的文件夹启用：Git 会执行仓库自身的配置（过滤器，以及提交、拉取和推送时的钩子）。',

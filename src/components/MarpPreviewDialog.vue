@@ -2,10 +2,13 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { t } from '../i18n';
 import { bundleMarpMathFonts } from '../utils/marp-fonts';
+import { blockWebImagesInHtml } from '../utils/web-images';
 import { renderDeck, buildStandaloneHtml, splitSlides, useMarpExport } from '../composables/useMarpExport';
 
 const props = defineProps<{
   markdown: string;
+  /** Markdown for the exported file; defaults to `markdown`. */
+  exportMarkdown?: string;
   title: string;
 }>();
 
@@ -26,7 +29,7 @@ const deck = computed(() => {
   const rendered = renderDeck(props.markdown);
   return { ...rendered, css: bundleMarpMathFonts(rendered.css) };
 });
-const srcdoc = computed(() => buildStandaloneHtml(deck.value, props.title));
+const srcdoc = computed(() => buildStandaloneHtml({ ...deck.value, html: blockWebImagesInHtml(deck.value.html) }, props.title));
 const fallbackCount = computed(() => Math.max(1, splitSlides(props.markdown).length));
 const renderedCount = ref(fallbackCount.value);
 const slideCount = computed(() => Math.max(1, renderedCount.value));
@@ -155,7 +158,7 @@ onBeforeUnmount(() => {
 });
 
 async function onExport() {
-  await exportMarp(props.markdown, props.title);
+  await exportMarp(props.exportMarkdown ?? props.markdown, props.title);
 }
 
 watch(srcdoc, () => {

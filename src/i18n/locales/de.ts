@@ -728,6 +728,8 @@ const de: Translations = {
   marpSeedSubtitle: 'Untertitel',
 
   // Git bar (opt-in, manual)
+  webImagesSetting: 'Webbilder laden',
+  webImagesSettingHint: 'Wenn deaktiviert, werden Bilder aus dem Internet (http/https und andere Netzwerkadressen) nicht abgerufen; stattdessen wird ein Platzhalter mit der Adresse angezeigt, und Bildanfragen werden im gesamten Fenster blockiert. Das Markdown bleibt unverändert, exportierte Dateien behalten die ursprünglichen Adressen. Das erneute Aktivieren wirkt erst vollständig, nachdem das Fenster neu geladen oder die App neu gestartet wurde.',
   gitBarSetting: 'Git-Leiste',
   gitBarSettingHint: 'Zeigt Branch, Synchronisieren, Commit und Push in der Seitenleiste. Nichts läuft automatisch: Es gibt kein Abrufen, Aktualisieren, Committen oder Pushen, bevor Sie klicken.',
   gitBarSettingTrust: 'Aktivieren Sie dies nur für Ordner, denen Sie vertrauen: Git führt die Konfiguration des Repositorys aus (Filter sowie Hooks bei Commit, Pull und Push).',

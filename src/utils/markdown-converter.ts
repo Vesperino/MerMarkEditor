@@ -57,6 +57,7 @@ import {
   safeHtmlTagTokens,
   sanitizeSafeInlineHtmlTag,
 } from './safe-html';
+import { blockWebImagesInHtml } from './web-images';
 
 const protectSafeHtmlBlocks = (source: string, protect: (raw: string) => string): string => {
   const lines = source.split('\n');
@@ -567,7 +568,7 @@ export function markdownToHtmlWithMeta(
   // Append footnotes section
   html += buildFootnoteSectionHtml(footnoteDefs);
 
-  return { html: (frontmatterHtml + math.restore(html)).trimEnd(), detectedMermaidFormatIds };
+  return { html: blockWebImagesInHtml((frontmatterHtml + math.restore(html)).trimEnd()), detectedMermaidFormatIds };
 }
 
 function buildFrontmatterBadge(raw: string): string {

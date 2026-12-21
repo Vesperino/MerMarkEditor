@@ -728,6 +728,8 @@ const en: Translations = {
   marpSeedSubtitle: 'Subtitle',
 
   // Git bar (opt-in, manual)
+  webImagesSetting: 'Load web images',
+  webImagesSettingHint: 'When off, images from the internet (http/https and any other network address) are not requested; a placeholder with the address is shown instead, and image requests are blocked for the whole window. The Markdown is not changed and exported files keep the original addresses. Turning it back on takes full effect only after the window is reloaded or the app is restarted.',
   gitBarSetting: 'Git bar',
   gitBarSettingHint: 'Shows the branch, Sync, Commit and Push in the sidebar. Nothing runs automatically: no fetch, pull, commit or push happens until you click.',
   gitBarSettingTrust: 'Enable it only for folders you trust: Git runs the repository configuration (filters, and hooks on commit, pull and push).',

@@ -1,4 +1,5 @@
 import { writeTextFile, remove } from '@tauri-apps/plugin-fs';
+import { uniqueTempPath } from '../utils/atomic-write';
 import { applyPatch } from 'diff';
 import type { ParsedOutput } from './useAiOutputParser';
 import { useAiSnapshots } from './useAiSnapshots';
@@ -19,7 +20,7 @@ export interface ApplyResult {
   fellBackToFullReplace?: boolean;
 }
 
-const TMP_SUFFIX = '.mermark-ai.tmp';
+const TMP_SUFFIX = 'mermark-ai.tmp';
 
 export function useAiApply() {
   const snapshots = useAiSnapshots();
@@ -56,9 +57,10 @@ export function useAiApply() {
       return { ok: false, reason: `snapshot-failed: ${(e as Error).message}` };
     }
 
-    const tmpPath = ctx.docPath + TMP_SUFFIX;
+    // Staging copy next to the document: a new, exclusively created, unpredictable name.
+    const tmpPath = uniqueTempPath(ctx.docPath, TMP_SUFFIX);
     try {
-      await writeTextFile(tmpPath, newContent);
+      await writeTextFile(tmpPath, newContent, { createNew: true });
     } catch (e) {
       return { ok: false, reason: `tmp-write-failed: ${(e as Error).message}` };
     }

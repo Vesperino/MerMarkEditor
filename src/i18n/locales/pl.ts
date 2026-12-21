@@ -728,6 +728,8 @@ const pl: Translations = {
   marpSeedSubtitle: 'Podtytuł',
 
   // Git bar (opt-in, manual)
+  webImagesSetting: 'Wczytuj obrazy z internetu',
+  webImagesSettingHint: 'Po wyłączeniu obrazy z internetu (adresy http/https i inne sieciowe) nie są pobierane; zamiast nich widać miejsce z adresem, a pobieranie obrazów jest blokowane w całym oknie. Markdown się nie zmienia, a pliki eksportowane zachowują oryginalne adresy. Ponowne włączenie w pełni zadziała dopiero po ponownym wczytaniu okna lub restarcie aplikacji.',
   gitBarSetting: 'Pasek Git',
   gitBarSettingHint: 'Pokazuje w panelu bocznym gałąź oraz przyciski Synchronizuj, Zatwierdź i Wypchnij. Nic nie dzieje się samo: żadne pobieranie, aktualizacja, commit ani push nie nastąpi bez Twojego kliknięcia.',
   gitBarSettingTrust: 'Włączaj tylko dla folderów, którym ufasz: Git wykonuje konfigurację repozytorium (filtry oraz hooki przy commit, pull i push).',

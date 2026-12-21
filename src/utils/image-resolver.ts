@@ -1,6 +1,17 @@
-import { readFile } from '@tauri-apps/plugin-fs';
+import { blockWebImagesInMarkdown, isWebImageUrl } from './web-images';
+import { readFile, stat } from '@tauri-apps/plugin-fs';
 import { isImageFile } from './image-file-utils';
 import type { TabImage } from '../composables/useTabs';
+
+/**
+ * True for an image path that names a location on another computer: it starts
+ * with two path separators of either kind (after trimming). Such paths are never
+ * read for a document's images. Relative paths are unaffected, including those of
+ * a document that itself lives on a network share.
+ */
+export function isNetworkImagePath(src: string): boolean {
+  return src.trim().replace(/\\/g, '/').startsWith('//');
+}
 
 /**
  * Resolves a relative image path to an absolute file path.
@@ -41,6 +52,8 @@ export function resolveImageLink(href: string, documentPath?: string | null): Ta
     // A literal percent sign is valid in a filename.
   }
   if (!isImageFile(path)) return null;
+  // Still an image link, but one that is never read: it opens as an unresolved image.
+  if (isNetworkImagePath(href) || isNetworkImagePath(path)) return { src: '', localFile: true };
   const baseDir = documentPath ? getDirectoryFromFilePath(documentPath) : '';
   const absolute = /^(?:[a-z]:[/\\]|[/\\])/i.test(path);
   return { src: absolute || baseDir ? resolveToAbsolutePath(path, baseDir) : '', localFile: true };
@@ -61,8 +74,25 @@ function mimeForPath(path: string): string {
   return mimeMap[ext] || 'image/png';
 }
 
+/** Largest local image file that is read into memory (50 MB). Larger files stay unresolved. */
+export const MAX_LOCAL_IMAGE_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Reads an image file only if it is a regular file (judged by what a link points
+ * to) no larger than MAX_LOCAL_IMAGE_BYTES. Devices, pipes, directories and oversized
+ * files are rejected before any read starts.
+ */
+async function readBoundedImageFile(absolutePath: string): Promise<Uint8Array> {
+  const info = await stat(absolutePath);
+  if (!info.isFile) throw new Error('Not a regular file');
+  if (info.size > MAX_LOCAL_IMAGE_BYTES) {
+    throw new Error(`Image is larger than ${MAX_LOCAL_IMAGE_BYTES} bytes`);
+  }
+  return readFile(absolutePath);
+}
+
 export async function fileToBlobUrl(absolutePath: string): Promise<string> {
-  const bytes = await readFile(absolutePath);
+  const bytes = await readBoundedImageFile(absolutePath);
   const blob = new Blob([bytes], { type: mimeForPath(absolutePath) });
   return URL.createObjectURL(blob);
 }
@@ -131,7 +161,7 @@ const DATA_URI_CACHE_MAX = 40;
 
 async function fileToDataUri(absolutePath: string): Promise<string> {
   if (dataUriCache.has(absolutePath)) return dataUriCache.get(absolutePath)!;
-  const bytes = await readFile(absolutePath);
+  const bytes = await readBoundedImageFile(absolutePath);
   const uri = `data:${mimeForPath(absolutePath)};base64,${bytesToBase64(bytes)}`;
   dataUriCache.set(absolutePath, uri);
   // Bound memory: base64 of large images is heavy; evict oldest beyond the cap.
@@ -145,9 +175,16 @@ async function fileToDataUri(absolutePath: string): Promise<string> {
  * Inlines local image references in a markdown string as base64 data URIs.
  * Used for Marp export/preview where the rendered HTML lives in a sandboxed
  * iframe (srcdoc) with no base URL, so relative/local paths can't be fetched.
- * Remote (http/https), data: and blob: sources are left untouched.
+ * Remote (http/https), data: and blob: sources are left untouched, except that
+ * http/https images become a placeholder while web images are switched off,
+ * unless `keepWebImages` is set (used for files the user exports).
  */
-export async function inlineMarkdownImages(markdown: string, baseDir?: string): Promise<string> {
+export async function inlineMarkdownImages(
+  markdown: string,
+  baseDir?: string,
+  options: { keepWebImages?: boolean } = {},
+): Promise<string> {
+  const applyPolicy = options.keepWebImages ? (md: string) => md : blockWebImagesInMarkdown;
   const imageRe = /!\[([^\]]*)\]\(\s*([^)\s]+)((?:\s+"[^"]*")?)\s*\)/g;
   const matches = [...markdown.matchAll(imageRe)];
   const replacements = new Map<string, string>();
@@ -156,7 +193,8 @@ export async function inlineMarkdownImages(markdown: string, baseDir?: string): 
     matches.map(async (m) => {
       const src = m[2];
       if (replacements.has(src)) return;
-      if (/^(data:|blob:|https?:)/i.test(src)) return;
+      if (/^(data:|blob:|https?:)/i.test(src) || isWebImageUrl(src)) return;
+      if (isNetworkImagePath(src)) return;
 
       const isAbsolute = /^[a-zA-Z]:/.test(src) || src.startsWith('/');
       if (!isAbsolute && !baseDir) return;
@@ -170,11 +208,13 @@ export async function inlineMarkdownImages(markdown: string, baseDir?: string): 
     })
   );
 
-  if (replacements.size === 0) return markdown;
-  return markdown.replace(imageRe, (full, alt, src, title) => {
-    const uri = replacements.get(src);
-    return uri ? `![${alt}](${uri}${title})` : full;
-  });
+  if (replacements.size === 0) return applyPolicy(markdown);
+  return applyPolicy(
+    markdown.replace(imageRe, (full, alt, src, title) => {
+      const uri = replacements.get(src);
+      return uri ? `![${alt}](${uri}${title})` : full;
+    }),
+  );
 }
 
 // Cache to avoid re-reading same files
@@ -196,6 +236,8 @@ export async function resolveEditorImages(container: Element, baseDir?: string):
     if (/^(blob:|data:|https?:)/i.test(src)) return;
     // Skip empty src
     if (!src) return;
+    // Never read a path on another computer; the image stays unresolved.
+    if (isNetworkImagePath(src)) return;
 
     const isAbsolute = /^[a-zA-Z]:/.test(src) || src.startsWith('/');
     // Skip relative paths when we don't have a baseDir

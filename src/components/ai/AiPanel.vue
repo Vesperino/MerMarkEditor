@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { htmlToMarkdown } from '../../utils/markdown-converter';
+import { writeDocumentAtomically } from '../../utils/atomic-write';
 import { useI18n } from '../../i18n';
 import { useSettings, type CliKind } from '../../composables/useSettings';
 import { useAi } from '../../composables/useAi';
@@ -433,8 +434,7 @@ async function revertLastSnapshot() {
     const ok = window.confirm(`Revert to snapshot from ${latest.ts}?`);
     if (!ok) return;
     const content = await aiCommands.snapshotRestore(props.docPath, latest.id);
-    const { writeTextFile } = await import('@tauri-apps/plugin-fs');
-    await writeTextFile(props.docPath, content);
+    await writeDocumentAtomically(props.docPath, content);
     emit('applyContent', content);
   } catch (e) {
     console.error('[AiPanel] revert failed:', e);
@@ -444,8 +444,7 @@ async function revertLastSnapshot() {
 
 async function onSnapshotRestored(content: string) {
   try {
-    const { writeTextFile } = await import('@tauri-apps/plugin-fs');
-    await writeTextFile(props.docPath, content);
+    await writeDocumentAtomically(props.docPath, content);
     emit('applyContent', content);
   } catch (e) {
     console.error('[AiPanel] snapshot restore write failed:', e);

@@ -10,6 +10,7 @@ const mockReadTextFile = vi.fn();
 const mockWriteTextFile = vi.fn();
 const mockRename = vi.fn();
 const mockRemove = vi.fn();
+const mockStat = vi.fn();
 const mockOpenDialog = vi.fn();
 const mockSaveDialog = vi.fn();
 const mockOpenShell = vi.fn();
@@ -26,6 +27,7 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
   writeTextFile: (...args: unknown[]) => mockWriteTextFile(...args),
   rename: (...args: unknown[]) => mockRename(...args),
   remove: (...args: unknown[]) => mockRemove(...args),
+  stat: (...args: unknown[]) => mockStat(...args),
 }));
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({
@@ -138,6 +140,14 @@ const makeOptions = (tabOverrides: Partial<Tab> = {}, extraOptions: Record<strin
 // Tests
 // ============================================================
 
+/** Matches the hidden, randomly named sibling temp file used for atomic saves. */
+const tmpOf = (target: string) => {
+  const cut = target.lastIndexOf('/') + 1;
+  const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return expect.stringMatching(new RegExp(`^${esc(target.slice(0, cut))}${esc(target.slice(cut))}\\.[0-9a-f]{32}\\.tmp$`));
+};
+const createNewOpts = () => expect.objectContaining({ createNew: true });
+
 describe('useFileOperations', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -146,6 +156,7 @@ describe('useFileOperations', () => {
     mockWriteTextFile.mockResolvedValue(undefined);
     mockRename.mockResolvedValue(undefined);
     mockRemove.mockResolvedValue(undefined);
+    mockStat.mockRejectedValue(new Error('not found'));
     mockReadTextFile.mockResolvedValue('# hello');
   });
 
@@ -174,7 +185,7 @@ describe('useFileOperations', () => {
     });
     mockReadTextFile.mockImplementation(async () => mockWriteTextFile.mock.lastCall?.[1]);
     await useFileOperations(options).saveFileAs();
-    expect(mockWriteTextFile).toHaveBeenCalledWith('/test/copy.md.tmp', 'md:<p>hello</p>');
+    expect(mockWriteTextFile).toHaveBeenCalledWith(tmpOf('/test/copy.md'), 'md:<p>hello</p>', createNewOpts());
     expect(target.filePath).toBe('/test/copy.md');
     expect(tabs.value[0].originalMarkdown).toBe('other');
   });
@@ -225,9 +236,72 @@ describe('useFileOperations', () => {
 
       await saveFile();
 
-      const tmpPath = '/test/file.md.tmp';
-      expect(mockWriteTextFile).toHaveBeenCalledWith(tmpPath, expect.any(String));
+      const tmpPath = mockWriteTextFile.mock.calls[0][0] as string;
+      expect(tmpPath).toEqual(tmpOf('/test/file.md'));
+      expect(mockWriteTextFile).toHaveBeenCalledWith(tmpPath, expect.any(String), createNewOpts());
       expect(mockRename).toHaveBeenCalledWith(tmpPath, '/test/file.md');
+    });
+
+    describe('temp file safety', () => {
+      const readBack = () => mockReadTextFile.mockImplementation(async (path: string) =>
+        path.endsWith('.tmp') ? 'md:<p>hello</p>' : '# hello');
+
+      it('creates the temp file exclusively under a random name that is not <file>.tmp', async () => {
+        readBack();
+        const { options } = makeOptions();
+        await useFileOperations(options).saveFile();
+
+        const [tmpPath, , opts] = mockWriteTextFile.mock.calls[0];
+        expect(tmpPath).not.toBe('/test/file.md.tmp');
+        expect(opts).toMatchObject({ createNew: true });
+      });
+
+      it('uses a different temp name for every save', async () => {
+        readBack();
+        const first = makeOptions();
+        await useFileOperations(first.options).saveFile();
+        const second = makeOptions();
+        await useFileOperations(second.options).saveFile();
+
+        expect(mockWriteTextFile.mock.calls[0][0]).not.toBe(mockWriteTextFile.mock.calls[1][0]);
+      });
+
+      it('carries the permission bits of the replaced file over to the new file', async () => {
+        readBack();
+        mockStat.mockResolvedValue({ mode: 0o100750 });
+        const { options } = makeOptions();
+        await useFileOperations(options).saveFile();
+
+        expect(mockStat).toHaveBeenCalledWith('/test/file.md');
+        expect(mockWriteTextFile.mock.calls[0][2]).toEqual({ createNew: true, mode: 0o750 });
+      });
+
+      it('passes no mode where the platform reports none', async () => {
+        readBack();
+        mockStat.mockResolvedValue({ mode: null });
+        const { options } = makeOptions();
+        await useFileOperations(options).saveFile();
+
+        expect(mockWriteTextFile.mock.calls[0][2]).toEqual({ createNew: true });
+      });
+
+      it('still saves a file that does not exist yet', async () => {
+        readBack();
+        mockStat.mockRejectedValue(new Error('No such file'));
+        const { options, tabs } = makeOptions({ filePath: '/test/new.md', originalMarkdown: null });
+        await useFileOperations(options).saveFile();
+
+        expect(mockRename).toHaveBeenCalledWith(mockWriteTextFile.mock.calls[0][0], '/test/new.md');
+        expect(tabs.value[0].hasChanges).toBe(false);
+      });
+
+      it('keeps the Windows separator style for the temp file next to the target', async () => {
+        readBack();
+        const { options } = makeOptions({ filePath: 'C:\\docs\\file.md' });
+        await useFileOperations(options).saveFile();
+
+        expect(mockWriteTextFile.mock.calls[0][0]).toMatch(/^C:\\docs\\file\.md\.[0-9a-f]{32}\.tmp$/);
+      });
     });
 
     it('removes .tmp file when rename succeeds (no leftover temp)', async () => {
@@ -255,7 +329,7 @@ describe('useFileOperations', () => {
       // saveFile swallows errors internally (console.error) — verify .tmp cleanup
       await saveFile();
 
-      expect(mockRemove).toHaveBeenCalledWith('/test/file.md.tmp');
+      expect(mockRemove).toHaveBeenCalledWith(tmpOf('/test/file.md'));
       // tab should remain unchanged (hasChanges still true)
       expect(tabs.value[0].hasChanges).toBe(true);
     });
@@ -272,7 +346,7 @@ describe('useFileOperations', () => {
       await saveFile();
 
       // .tmp should be cleaned up on verification failure
-      expect(mockRemove).toHaveBeenCalledWith('/test/file.md.tmp');
+      expect(mockRemove).toHaveBeenCalledWith(tmpOf('/test/file.md'));
       // tab should remain unsaved
       expect(tabs.value[0].hasChanges).toBe(true);
     });
@@ -318,7 +392,7 @@ describe('useFileOperations', () => {
       await saveFile();
 
       // Should write the raw override content, NOT the HTML→markdown conversion
-      expect(mockWriteTextFile).toHaveBeenCalledWith('/test/file.md.tmp', rawMarkdown);
+      expect(mockWriteTextFile).toHaveBeenCalledWith(tmpOf('/test/file.md'), rawMarkdown, createNewOpts());
       expect(htmlToMarkdown).not.toHaveBeenCalled();
     });
 
@@ -476,7 +550,7 @@ describe('useFileOperations', () => {
       await saveFile();
 
       expect(mockSaveDialog).toHaveBeenCalled();
-      expect(mockWriteTextFile).toHaveBeenCalledWith('/new/path/file.md.tmp', expect.any(String));
+      expect(mockWriteTextFile).toHaveBeenCalledWith(tmpOf('/new/path/file.md'), expect.any(String), createNewOpts());
     });
 
     it('updates tab state after successful save', async () => {

@@ -64,6 +64,17 @@ export async function setupTauriMocks(
     return bytes;
   });
 
+  await page.exposeFunction('__mockFsStat', (path: string) => {
+    const bytes = opts.binaryFiles?.[path];
+    if (!bytes && !(path in fs)) throw new Error(`ENOENT: ${path}`);
+    return {
+      isFile: true, isDirectory: false, isSymlink: false,
+      size: bytes ? bytes.length : new TextEncoder().encode(fs[path]).length,
+      mtime: null, atime: null, birthtime: null, readonly: false, fileAttributes: null,
+      dev: null, ino: null, mode: null, nlink: null, uid: null, gid: null, rdev: null, blksize: null, blocks: null,
+    };
+  });
+
   await page.exposeFunction('__mockFsWrite', async (path: string, content: string): Promise<void> => {
     calls.push({ cmd: 'write', args: { path, content } });
     await opts.beforeWrite?.(path, content);
@@ -174,6 +185,9 @@ export async function setupTauriMocks(
           // ── fs plugin ──────────────────────────────────────────────
           if (cmd === 'plugin:fs|read_file') {
             return call('__mockFsReadBinary', (args as Record<string, unknown>).path);
+          }
+          if (cmd === 'plugin:fs|stat') {
+            return call('__mockFsStat', (args as Record<string, unknown>).path);
           }
           if (cmd === 'plugin:fs|read_text_file') {
             const path = (args as Record<string, unknown>).path as string;
