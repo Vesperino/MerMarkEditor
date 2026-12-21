@@ -263,6 +263,31 @@ fn parse_page_orientation(value: Option<&str>) -> Result<PageOrientation, String
     }
 }
 
+/// Paper used for a print request: GTK paper name plus width and height in mm.
+/// A landscape page is described by swapping the sides of a portrait setup. The
+/// orientation stays portrait: with a landscape orientation set on the page
+/// setup, WebKitGTK 2.52 wrote pages without any content.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct PrintPaper {
+    name: &'static str,
+    width_mm: f64,
+    height_mm: f64,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn print_paper(page_size: &str, orientation: PageOrientation) -> PrintPaper {
+    let (portrait_name, landscape_name, width_mm, height_mm) = match page_size {
+        "Letter" => ("na_letter", "mermark_letter_landscape", 215.9, 279.4),
+        "A3" => ("iso_a3", "mermark_a3_landscape", 297.0, 420.0),
+        _ => ("iso_a4", "mermark_a4_landscape", 210.0, 297.0),
+    };
+    match orientation {
+        PageOrientation::Portrait => PrintPaper { name: portrait_name, width_mm, height_mm },
+        PageOrientation::Landscape => PrintPaper { name: landscape_name, width_mm: height_mm, height_mm: width_mm },
+    }
+}
+
 /// WebKitGTK lays pages out from the GtkPageSetup, not CSS `@page`, so the paper
 /// size must reach the print operation. Paged.js has already drawn the margins,
 /// headers and footers inside each page, so the setup adds no margins (#163).
@@ -274,16 +299,15 @@ fn print_with_page_setup(window: &tauri::WebviewWindow, page_size: String, orien
         use webkit2gtk::PrintOperationExt;
         let view = webview.inner();
         let setup = gtk::PageSetup::new();
-        let paper = match page_size.as_str() {
-            "Letter" => "na_letter",
-            "A3" => "iso_a3",
-            _ => "iso_a4",
+        let paper = print_paper(&page_size, orientation);
+        let paper_size = match orientation {
+            PageOrientation::Portrait => gtk::PaperSize::new(Some(paper.name)),
+            PageOrientation::Landscape => {
+                gtk::PaperSize::new_custom(paper.name, paper.name, paper.width_mm, paper.height_mm, gtk::Unit::Mm)
+            }
         };
-        setup.set_paper_size(&gtk::PaperSize::new(Some(paper)));
-        setup.set_orientation(match orientation {
-            PageOrientation::Landscape => gtk::PageOrientation::Landscape,
-            PageOrientation::Portrait => gtk::PageOrientation::Portrait,
-        });
+        setup.set_paper_size(&paper_size);
+        setup.set_orientation(gtk::PageOrientation::Portrait);
         setup.set_top_margin(0.0, gtk::Unit::Mm);
         setup.set_right_margin(0.0, gtk::Unit::Mm);
         setup.set_bottom_margin(0.0, gtk::Unit::Mm);
@@ -1421,6 +1445,26 @@ mod tests {
         assert_eq!(parse_page_orientation(Some("landscape")), Ok(PageOrientation::Landscape));
         for bad in ["", "Landscape", "LANDSCAPE", " landscape", "reverse-landscape", "sideways", "landscape\0"] {
             assert!(parse_page_orientation(Some(bad)).is_err(), "{bad:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn print_paper_swaps_the_sides_for_landscape_instead_of_rotating() {
+        use PageOrientation::{Landscape, Portrait};
+        let cases = [
+            ("A4", Portrait, "iso_a4", 210.0, 297.0),
+            ("A4", Landscape, "mermark_a4_landscape", 297.0, 210.0),
+            ("A3", Portrait, "iso_a3", 297.0, 420.0),
+            ("A3", Landscape, "mermark_a3_landscape", 420.0, 297.0),
+            ("Letter", Portrait, "na_letter", 215.9, 279.4),
+            ("Letter", Landscape, "mermark_letter_landscape", 279.4, 215.9),
+            // Anything unknown falls back to A4, as before.
+            ("", Portrait, "iso_a4", 210.0, 297.0),
+            ("B5", Landscape, "mermark_a4_landscape", 297.0, 210.0),
+        ];
+        for (size, orientation, name, width_mm, height_mm) in cases {
+            let paper = print_paper(size, orientation);
+            assert_eq!(paper, PrintPaper { name, width_mm, height_mm }, "{size} {orientation:?}");
         }
     }
 
