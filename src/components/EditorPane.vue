@@ -150,6 +150,7 @@ defineExpose({
         ref="editorRef"
         :model-value="editorContent"
         :file-path="editorFilePath"
+        :document-id="activeTab?.id"
         @update:model-value="handleContentUpdate"
         @update:has-changes="handleChangesUpdate"
         @link-click="handleLinkClick"
