@@ -39,8 +39,9 @@ describe('useAutoUpdate', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({}) })));
     // The composable uses module-level singleton refs (so App.vue and the
     // settings modal share state). Reset them between tests to avoid leakage.
-    const { showUpdateDialog, updateInfo, updateError, isUpdating, noUpdateFound, portableBuild } = useAutoUpdate();
+    const { showUpdateDialog, updateInfo, updateError, isUpdating, noUpdateFound, portableBuild, updatesViaFlatpak } = useAutoUpdate();
     portableBuild.value = null;
+    updatesViaFlatpak.value = null;
     showUpdateDialog.value = false;
     updateInfo.value = null;
     updateError.value = null;
@@ -141,7 +142,7 @@ describe('useAutoUpdate', () => {
     expect(updateInfo.value?.notes).toBe('Tauri provided');
   });
 
-  it('leaves updates to Flathub inside Flatpak', async () => {
+  it('never checks for updates inside Flatpak', async () => {
     mockFlatpak.value = true;
     mockCheckResult.value = { version: '0.1.72', body: 'notes' };
     const { checkForUpdates, showUpdateDialog, updatesViaFlatpak } = useAutoUpdate();
@@ -171,6 +172,22 @@ describe('useAutoUpdate', () => {
 
     expect(check).not.toHaveBeenCalled();
     expect(noUpdateFound.value).toBe(false);
+  });
+
+  it('never downloads or installs inside Flatpak, even if an update is already known', async () => {
+    mockFlatpak.value = true;
+    const downloadAndInstall = vi.fn(async () => {});
+    mockCheckResult.value = { version: '0.8.8', body: 'notes', downloadAndInstall };
+    const { downloadAndInstallUpdate, updateInfo, updatesViaFlatpak, isUpdating } = useAutoUpdate();
+    updatesViaFlatpak.value = null;
+    updateInfo.value = { version: '0.8.8', notes: 'notes' };
+
+    await downloadAndInstallUpdate();
+
+    expect(check).not.toHaveBeenCalled();
+    expect(downloadAndInstall).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(isUpdating.value).toBe(false);
   });
 
   it('uses the bundled updater outside Flatpak', async () => {

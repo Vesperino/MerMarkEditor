@@ -51,7 +51,7 @@ async function fetchGitHubReleaseNotes(version: string): Promise<string> {
   }
 }
 
-// Flatpak installs are updated by Flathub; the bundled updater cannot replace the read-only /app.
+// A Flatpak is updated from outside the app; the bundled updater cannot replace the read-only /app.
 async function managedByFlatpak(): Promise<boolean> {
   if (updatesViaFlatpak.value === null) updatesViaFlatpak.value = await isFlatpak();
   return updatesViaFlatpak.value;
@@ -103,6 +103,7 @@ export function useAutoUpdate(): UseAutoUpdateReturn {
   const checkForUpdatesManual = (): Promise<void> => runCheck(true);
 
   const downloadAndInstallUpdate = async (): Promise<void> => {
+    if (await managedByFlatpak()) return;
     if (await isPortableBuild()) {
       const version = updateInfo.value?.version;
       await openExternal(`https://github.com/${GITHUB_REPO}/releases/${version ? `tag/v${version.replace(/^v/, '')}` : 'latest'}`);

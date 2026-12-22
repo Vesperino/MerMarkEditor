@@ -283,7 +283,7 @@ const de: Translations = {
   checkForUpdates: 'Nach Updates suchen',
   checkingForUpdates: 'Wird geprüft...',
   upToDate: 'Sie sind auf dem neuesten Stand',
-  flatpakUpdatesNote: 'Diese Flatpak-Version wird über Flathub bzw. Ihre Softwareverwaltung aktualisiert.',
+  flatpakUpdatesNote: 'Diese Flatpak-Version aktualisiert sich nicht selbst. Zum Aktualisieren installieren Sie die neuere .flatpak-Datei von der Release-Seite.',
   downloadPortable: 'ZIP herunterladen',
   portableUpdateNote: 'Diese portable Version wird manuell aktualisiert: Laden Sie das neue ZIP herunter und ersetzen Sie die Dateien im Ordner.',
 
