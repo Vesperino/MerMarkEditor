@@ -22,6 +22,8 @@
 - Fix closing the window only checking the active pane for unsaved changes, so MerMark now prompts for unsaved tabs across all panes
 - Fix file save errors going unreported, so MerMark now shows a message whenever saving fails
 - Fix autosave overwriting files that were modified on disk outside MerMark
+- Fix Cmd+Q and Quit MerMark Editor on macOS closing immediately without asking about unsaved changes, so MerMark now prompts to save, discard, or cancel for each window (quitting from the Dock, logging out, or shutting down still does not prompt)
+- Fix tabs losing their unsaved asterisk when you switch to another tab and back, which could cause MerMark to skip asking about those changes when closing
 
 ## Changes
 
