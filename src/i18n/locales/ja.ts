@@ -283,7 +283,7 @@ const ja: Translations = {
   checkForUpdates: 'アップデートを確認',
   checkingForUpdates: '確認中…',
   upToDate: "最新の状態です",
-  flatpakUpdatesNote: 'Flatpak 版は Flathub またはソフトウェアセンターから更新されます。',
+  flatpakUpdatesNote: 'この Flatpak 版は自動では更新されません。ソフトウェアセンターで更新するか、リリースページから新しい .flatpak ファイルを入手してインストールしてください。',
   downloadPortable: 'ZIP をダウンロード',
   portableUpdateNote: 'ポータブル版は手動で更新します。新しい ZIP をダウンロードし、フォルダー内のファイルを置き換えてください。',
 
