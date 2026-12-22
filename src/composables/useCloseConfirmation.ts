@@ -34,6 +34,11 @@ export interface UseCloseConfirmationReturn {
   tabsToSaveCount: Ref<number>;
   currentTabIndex: Ref<number>;
   setupCloseHandler: () => Promise<() => void>;
+  /** True when any tab of the window has unsaved changes. */
+  hasUnsavedChanges: () => boolean;
+  /** Asks about every unsaved tab like a window close does, but leaves the app running.
+   *  Resolves to true when none is left unsaved, to false when the user cancelled. */
+  runQuitFlow: () => Promise<boolean>;
   handleSave: () => Promise<void>;
   handleDiscard: () => void;
   handleCancel: () => void;
@@ -61,6 +66,14 @@ export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseC
     return unsaved;
   };
 
+  // Set while the app is being quit: the flow then reports back instead of exiting.
+  let quitResolve: ((completed: boolean) => void) | null = null;
+  const finishQuit = (completed: boolean): void => {
+    const resolve = quitResolve;
+    quitResolve = null;
+    resolve?.(completed);
+  };
+
   const closeWindow = async (): Promise<void> => {
     // Force exit the application
     await exit(0);
@@ -71,7 +84,8 @@ export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseC
       // All tabs processed, close the window
       showSaveConfirmDialog.value = false;
       currentTabToSave.value = null;
-      closeWindow();
+      if (quitResolve) finishQuit(true);
+      else closeWindow();
       return;
     }
 
@@ -141,7 +155,28 @@ export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseC
     showSaveConfirmDialog.value = false;
     currentTabToSave.value = null;
     tabsToSave.value = [];
+    finishQuit(false);
     // Don't close - user wants to keep working
+  };
+
+  const hasUnsavedChanges = (): boolean => {
+    syncActiveTabContent?.();
+    return collectUnsavedTabs().length > 0;
+  };
+
+  const runQuitFlow = (): Promise<boolean> => {
+    syncActiveTabContent?.();
+    const unsavedTabs = collectUnsavedTabs();
+    if (unsavedTabs.length === 0) return Promise.resolve(true);
+    finishQuit(false);
+    return new Promise<boolean>((resolve) => {
+      quitResolve = resolve;
+      tabsToSave.value = [...unsavedTabs];
+      tabsToSaveCount.value = unsavedTabs.length;
+      currentTabIndex.value = 0;
+      processNextTab();
+      showSaveConfirmDialog.value = true;
+    });
   };
 
   const setupCloseHandler = async (): Promise<() => void> => {
@@ -185,6 +220,8 @@ export function useCloseConfirmation(options: UseCloseConfirmationOptions): UseC
     tabsToSaveCount,
     currentTabIndex,
     setupCloseHandler,
+    hasUnsavedChanges,
+    runQuitFlow,
     handleSave,
     handleDiscard,
     handleCancel,

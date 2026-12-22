@@ -7,7 +7,9 @@ const mocks = vi.hoisted(() => ({
   items: [] as any[], emitTo: vi.fn(), unlisten: vi.fn(), unfocus: vi.fn(),
   focusCallback: null as ((event: { payload: boolean }) => void) | null,
   commandCallback: null as ((event: { payload: string }) => void) | null,
+  exit: vi.fn(),
 }));
+vi.mock('@tauri-apps/plugin-process', () => ({ exit: mocks.exit }));
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }));
 vi.mock('@tauri-apps/api/event', () => ({ emitTo: mocks.emitTo }));
 vi.mock('@tauri-apps/api/window', () => ({
@@ -86,6 +88,46 @@ describe('native menu adapter', () => {
       await flushPromises();
       expect(mocks.emitTo).toHaveBeenCalledExactlyOnceWith('window-2', 'mermark:menu-command', 'save-file');
       expect(execute).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount(); await flushPromises(); restore();
+    }
+  });
+
+  it('replaces the native macOS Quit with an item that asks the focused editor window to quit', async () => {
+    const { useNativeMenus, restore } = await load('MacIntel');
+    const menus = ref<CommandMenu[]>([
+      { label: 'File', items: [{ id: 'save-file', label: 'Save', enabled: true, run: vi.fn() }] },
+      { label: 'Edit', items: [{ id: 'show-settings', label: 'Settings', enabled: true, run: vi.fn() }] },
+    ]);
+    const execute = vi.fn(async () => {});
+    const quit = vi.fn(async () => {});
+    const wrapper = mount(defineComponent({ setup() { useNativeMenus({ menus, execute, enabled: () => true }, { quit }); return () => h('div'); } }));
+    try {
+      await flushPromises();
+      expect(mocks.items.some(i => i.options.item === 'Quit')).toBe(false);
+      const item = mocks.items.find(i => i.options.id === 'quit-app');
+      expect(item.options.text).toBe('Quit MerMark Editor');
+      expect(item.options.accelerator).toBe('CmdOrCtrl+Q');
+      item.options.action();
+      await flushPromises();
+      expect(mocks.emitTo).toHaveBeenCalledExactlyOnceWith('window-2', 'mermark:menu-command', 'quit-app');
+      expect(mocks.exit).not.toHaveBeenCalled();
+      mocks.commandCallback?.({ payload: 'quit-app' });
+      await flushPromises();
+      expect(quit).toHaveBeenCalledOnce();
+      expect(execute).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount(); await flushPromises(); restore();
+    }
+  });
+
+  it('does not add a quit item outside macOS', async () => {
+    const { useNativeMenus, restore } = await load('Win32');
+    const menus = ref<CommandMenu[]>([{ label: 'File', items: [{ id: 'save-file', label: 'Save', enabled: true, run: vi.fn() }] }]);
+    const wrapper = mount(defineComponent({ setup() { useNativeMenus({ menus, execute: vi.fn(async () => {}), enabled: () => true }); return () => h('div'); } }));
+    try {
+      await flushPromises();
+      expect(mocks.items.some(i => i.options.id === 'quit-app' || i.options.item === 'Quit')).toBe(false);
     } finally {
       wrapper.unmount(); await flushPromises(); restore();
     }

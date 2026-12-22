@@ -3,11 +3,14 @@ import { isTauri } from '@tauri-apps/api/core';
 import { Menu, MenuItem, CheckMenuItem, Submenu, PredefinedMenuItem } from '@tauri-apps/api/menu';
 import { getCurrentWindow, getAllWindows } from '@tauri-apps/api/window';
 import { emitTo, type UnlistenFn } from '@tauri-apps/api/event';
+import { exit } from '@tauri-apps/plugin-process';
 import type { AppCommands, AppCommand, CommandMenu } from './useAppCommands';
 import { useMenuLabels } from '../i18n/menus';
 import { isMacPlatform } from '../utils/platform';
+import { isEditorWindowLabel } from './useQuitCoordinator';
 
 const EVENT = 'mermark:menu-command';
+const QUIT_COMMAND = 'quit-app';
 const isMac = isMacPlatform();
 const isLinux = !isMac && /Linux/.test(navigator.platform);
 // muda has no "Plus" key; an unparsable accelerator is silently dropped.
@@ -15,7 +18,7 @@ const nativeAccelerator = (shortcut?: string) => shortcut?.replace(/\+Plus$/, '+
 type Resource = Menu | Submenu | MenuItem | CheckMenuItem | PredefinedMenuItem;
 
 /** Native menus belong to the focused editor window, never the print helper. */
-export function useNativeMenus(commands: AppCommands) {
+export function useNativeMenus(commands: AppCommands, options: { quit?: () => Promise<void> } = {}) {
   const ready = ref(false);
   const labels = useMenuLabels();
   let menu: Menu | null = null;
@@ -37,6 +40,17 @@ export function useNativeMenus(commands: AppCommands) {
         return;
       }
     }
+  }
+  // The native Quit item would end the process without asking about unsaved changes,
+  // so the macOS app menu uses its own item that goes through the editor window instead.
+  async function quitApp() {
+    const windows = (await getAllWindows()).filter(window => isEditorWindowLabel(window.label));
+    let target = windows[0];
+    for (const window of windows) {
+      if (await window.isFocused()) { target = window; break; }
+    }
+    if (!target) { await exit(0); return; }
+    await emitTo(target.label, EVENT, QUIT_COMMAND);
   }
   function schedule(activate = false) {
     queue = queue.then(async () => {
@@ -81,7 +95,7 @@ export function useNativeMenus(commands: AppCommands) {
               track(await PredefinedMenuItem.new({ item: 'HideOthers' })),
               track(await PredefinedMenuItem.new({ item: 'ShowAll' })),
               track(await PredefinedMenuItem.new({ item: 'Separator' })),
-              track(await PredefinedMenuItem.new({ item: 'Quit' })),
+              track(await MenuItem.new({ id: QUIT_COMMAND, text: labels.value.quitApp, accelerator: nativeAccelerator('CmdOrCtrl+Q'), action: () => { void quitApp().catch(console.error); } })),
             ] }));
             const windowMenu = track(await Submenu.new({ text: labels.value.window, items: [
               track(await PredefinedMenuItem.new({ item: 'Minimize' })),
@@ -131,7 +145,10 @@ export function useNativeMenus(commands: AppCommands) {
   }
   onMounted(async () => {
     if (!enabled) return;
-    unlisten = await getCurrentWindow().listen<string>(EVENT, event => { void commands.execute(event.payload).catch(console.error); });
+    unlisten = await getCurrentWindow().listen<string>(EVENT, event => {
+      if (event.payload === QUIT_COMMAND) void options.quit?.().catch(console.error);
+      else void commands.execute(event.payload).catch(console.error);
+    });
     if (disposed) { unlisten(); return; }
     unfocus = await getCurrentWindow().onFocusChanged(event => { if (event.payload) schedule(true); });
     if (disposed) { unfocus(); return; }

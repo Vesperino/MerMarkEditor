@@ -389,6 +389,18 @@ fn is_portable() -> bool {
     portable::is_portable()
 }
 
+/// Brings the calling window to the front, so that a prompt shown in it is seen.
+#[tauri::command]
+fn focus_current_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
+    if !window.is_visible().unwrap_or(true) {
+        let _ = window.show();
+    }
+    window.set_focus().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn transfer_tab_to_window(
     app: tauri::AppHandle,
@@ -1295,6 +1307,7 @@ pub fn run() {
             is_portable,
             print_document,
             transfer_tab_to_window,
+            focus_current_window,
             register_open_file,
             unregister_open_file,
             unregister_window_files,

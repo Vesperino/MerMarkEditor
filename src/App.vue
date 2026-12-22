@@ -18,6 +18,7 @@ import type { Editor as TiptapEditor } from '@tiptap/vue-3';
 // Components
 import { useAppCommands, appCommandsKey } from './composables/useAppCommands';
 import { useNativeMenus } from './composables/useNativeMenus';
+import { createQuitCoordinator } from './composables/useQuitCoordinator';
 import { useCommandShortcuts, paletteCommands, formatShortcut } from './composables/useCommandShortcuts';
 import { EditorView } from '@codemirror/view';
 import { replaceDocumentMatches } from './utils/document-replace';
@@ -1688,6 +1689,8 @@ const {
   tabsToSaveCount,
   currentTabIndex,
   setupCloseHandler,
+  hasUnsavedChanges,
+  runQuitFlow,
   handleSave,
   handleDiscard,
   handleCancel,
@@ -1824,6 +1827,8 @@ const switchTabByIndex = (index: number) => {
 // ============ Lifecycle ============
 let unlistenOpenFile: UnlistenFn | null = null;
 let unlistenCloseRequest: (() => void) | null = null;
+let unlistenQuit: (() => void) | null = null;
+const quitCoordinator = createQuitCoordinator({ hasUnsavedChanges, runQuitFlow });
 let unlistenTabTransfer: UnlistenFn | null = null;
 let unlistenFocusFile: UnlistenFn | null = null;
 let unlistenDragEnter: UnlistenFn | null = null;
@@ -1959,6 +1964,11 @@ onMounted(async () => {
     console.log('[App] Close handler set up successfully');
   } catch (error) {
     console.error('[App] Błąd konfiguracji obsługi zamknięcia:', error);
+  }
+  try {
+    unlistenQuit = await quitCoordinator.register();
+  } catch (error) {
+    console.error('[App] Could not set up quit handling:', error);
   }
 
   // Check for file path from URL query parameters (for new windows created via drag)
@@ -2131,6 +2141,7 @@ onUnmounted(async () => {
   if (unlistenOpenFile) {
     unlistenOpenFile();
   }
+  unlistenQuit?.();
   if (unlistenCloseRequest) {
     unlistenCloseRequest();
   }
@@ -2197,7 +2208,7 @@ const appCommands = useAppCommands({
   },
 });
 provide(appCommandsKey, appCommands);
-useNativeMenus(appCommands);
+useNativeMenus(appCommands, { quit: () => quitCoordinator.requestQuit() });
 useCommandShortcuts(appCommands);
 provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstance));
 </script>
