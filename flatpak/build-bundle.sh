@@ -10,18 +10,20 @@ RUNTIME_REPO=https://flathub.org/repo/flathub.flatpakrepo
 ARCH=x86_64
 
 usage() {
-  echo "Usage: $0 [--work-dir DIR] [--output-dir DIR]" >&2
+  echo "Usage: $0 [--work-dir DIR] [--output-dir DIR] [--disable-rofiles-fuse]" >&2
   exit 2
 }
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 work_dir="${XDG_CACHE_HOME:-$HOME/.cache}/mermark-flatpak"
 output_dir=$PWD
+builder_args=()
 
 while [ $# -gt 0 ]; do
   case $1 in
     --work-dir) [ $# -ge 2 ] || usage; work_dir=$2; shift 2 ;;
     --output-dir) [ $# -ge 2 ] || usage; output_dir=$2; shift 2 ;;
+    --disable-rofiles-fuse) builder_args+=(--disable-rofiles-fuse); shift ;;
     *) usage ;;
   esac
 done
@@ -77,6 +79,7 @@ rm -f "$bundle"
 # The repository is recreated so that it only holds this build; downloads stay in the state directory.
 rm -rf "$work_dir/repo"
 flatpak-builder --user --install-deps-from=flathub --assumeyes --force-clean --arch="$ARCH" \
+  ${builder_args[@]+"${builder_args[@]}"} \
   --state-dir="$work_dir/state" --repo="$work_dir/repo" \
   "$work_dir/build" "$manifest"
 

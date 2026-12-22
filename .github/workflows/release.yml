@@ -302,10 +302,23 @@ jobs:
       - name: Install Flatpak tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder
+          sudo apt-get install -y flatpak flatpak-builder bubblewrap
 
+      # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor, which the
+      # sandbox of flatpak-builder needs (actions/runner-images#10015). Lift it only when
+      # the probe fails; the setting lasts as long as this job's virtual machine.
+      - name: Allow user namespaces for bubblewrap if the runner blocks them
+        run: |
+          if ! bwrap --unshare-user --ro-bind / / true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # No rofiles-fuse: it is only a safeguard for the build cache, and FUSE mounts
+      # can be left behind on runners.
       - name: Build the bundle
-        run: bash flatpak/build-bundle.sh --work-dir "$RUNNER_TEMP/flatpak" --output-dir "$RUNNER_TEMP/bundle"
+        run: >-
+          bash flatpak/build-bundle.sh --disable-rofiles-fuse
+          --work-dir "$RUNNER_TEMP/flatpak" --output-dir "$RUNNER_TEMP/bundle"
 
       - name: Upload the bundle to the release
         env:
