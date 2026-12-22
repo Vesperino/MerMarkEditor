@@ -1270,7 +1270,7 @@ pub fn run() {
             let path = args.into_iter().nth(1).filter(|path| is_supported_markdown_path(path));
             #[cfg(all(unix, not(target_os = "macos")))]
             if let Some(path) = &path {
-                hidden_documents::allow_opened_file(app, std::path::Path::new(path));
+                hidden_documents::allow_opened_file(app, std::path::Path::new(path), false);
             }
             dispatch_open_files(app, path);
         }).build())
@@ -1353,7 +1353,7 @@ pub fn run() {
 
             if let Some(path) = std::env::args().nth(1).filter(|path| is_supported_markdown_path(path)) {
                 #[cfg(all(unix, not(target_os = "macos")))]
-                hidden_documents::allow_opened_file(app.handle(), std::path::Path::new(&path));
+                hidden_documents::allow_opened_file(app.handle(), std::path::Path::new(&path), false);
                 app.state::<Mutex<PendingOpenFiles>>().lock().unwrap().push(path);
             }
 
@@ -1392,7 +1392,7 @@ pub fn run() {
                             }
                             // The FS plugin grants dropped files individually. Apply
                             // the same grant to documents explicitly opened in Finder.
-                            hidden_documents::allow_opened_file(app, &path);
+                            hidden_documents::allow_opened_file(app, &path, true);
                             Some(file_path.into_owned())
                         })
                         .collect();

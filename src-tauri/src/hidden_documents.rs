@@ -103,16 +103,46 @@ fn allow_document(scope: &tauri::scope::fs::Scope, path: &Path) -> tauri::Result
     scope.allow_file(staging_sibling(path))
 }
 
-pub fn allow_opened_file(app: &tauri::AppHandle, path: &Path) {
-    let Ok(path) = path.canonicalize() else { return };
-    if !path.to_str().is_some_and(super::is_supported_markdown_path)
-        || !path.is_file()
-        || !is_hidden_document(&path)
-        || allow_document(&app.fs_scope(), &path).is_err()
-    {
-        return;
+/// What a file handed over by the system gets.
+#[derive(Debug, PartialEq, Eq)]
+enum OpenedAccess {
+    /// Nothing: not a supported document, not a regular file, or it does not exist.
+    None,
+    /// Access to this one file only (no staging copy, nothing remembered).
+    File(PathBuf),
+    /// Access to the file and its staging copy, remembered across restarts.
+    Hidden(PathBuf),
+}
+
+/// `plain_documents` says whether the caller also wants access for documents
+/// without a dot-prefixed segment (macOS: Finder hands over any document).
+fn opened_access(path: &Path, plain_documents: bool) -> OpenedAccess {
+    let Ok(path) = path.canonicalize() else { return OpenedAccess::None };
+    if !path.to_str().is_some_and(super::is_supported_markdown_path) || !path.is_file() {
+        OpenedAccess::None
+    } else if is_hidden_document(&path) {
+        OpenedAccess::Hidden(path)
+    } else if plain_documents {
+        OpenedAccess::File(path)
+    } else {
+        OpenedAccess::None
     }
-    remember(app, path);
+}
+
+pub fn allow_opened_file(app: &tauri::AppHandle, path: &Path, plain_documents: bool) {
+    match opened_access(path, plain_documents) {
+        OpenedAccess::None => {}
+        OpenedAccess::File(path) => {
+            // The same grant a dialog or a drop gives; the save then keeps the
+            // file's own metadata instead of replacing the file.
+            let _ = app.fs_scope().allow_file(&path);
+        }
+        OpenedAccess::Hidden(path) => {
+            if allow_document(&app.fs_scope(), &path).is_ok() {
+                remember(app, path);
+            }
+        }
+    }
 }
 
 fn remember(app: &tauri::AppHandle, path: PathBuf) {
@@ -427,6 +457,67 @@ mod tests {
         assert_eq!(rememberable(root.join(".n").to_str().unwrap(), |_| true), None);
         assert_eq!(rememberable(link.to_str().unwrap(), |path| path == link), None);
         assert_eq!(rememberable(root.join(".n/gone.md").to_str().unwrap(), |_| true), None);
+    }
+
+    #[test]
+    fn a_system_opened_plain_document_gets_a_file_grant_only_where_requested() {
+        let guard = scratch();
+        let root = guard.path().canonicalize().unwrap();
+        let plain = root.join("note.md");
+        fs::write(&plain, "x").unwrap();
+
+        // macOS: every supported document handed over by the system is granted,
+        // as the file itself; no staging copy and nothing remembered.
+        assert_eq!(opened_access(&plain, true), OpenedAccess::File(plain.clone()));
+        // Command line and second instance (Linux): plain documents stay as they were.
+        assert_eq!(opened_access(&plain, false), OpenedAccess::None);
+    }
+
+    #[test]
+    fn a_system_opened_hidden_document_is_granted_and_remembered_either_way() {
+        let guard = scratch();
+        let root = guard.path().canonicalize().unwrap();
+        let hidden = root.join(".n/a.md");
+        fs::create_dir_all(hidden.parent().unwrap()).unwrap();
+        fs::write(&hidden, "x").unwrap();
+        let dot_file = root.join(".todo.md");
+        fs::write(&dot_file, "x").unwrap();
+
+        for plain_documents in [true, false] {
+            assert_eq!(opened_access(&hidden, plain_documents), OpenedAccess::Hidden(hidden.clone()));
+            assert_eq!(opened_access(&dot_file, plain_documents), OpenedAccess::Hidden(dot_file.clone()));
+        }
+    }
+
+    #[test]
+    fn a_system_opened_path_that_is_no_supported_document_gets_nothing() {
+        let guard = scratch();
+        let root = guard.path().canonicalize().unwrap();
+        let other = root.join("image.png");
+        fs::write(&other, "x").unwrap();
+        let hidden_other = root.join(".secret.png");
+        fs::write(&hidden_other, "x").unwrap();
+        let folder = root.join("folder.md");
+        fs::create_dir(&folder).unwrap();
+        let hidden_folder = root.join(".hidden.md");
+        fs::create_dir(&hidden_folder).unwrap();
+
+        for plain_documents in [true, false] {
+            for path in [&other, &hidden_other, &folder, &hidden_folder, &root.join("gone.md"), &root.join(".gone.md")] {
+                assert_eq!(opened_access(path, plain_documents), OpenedAccess::None, "{path:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_system_opened_link_is_granted_as_its_resolved_target() {
+        let guard = scratch();
+        let root = guard.path().canonicalize().unwrap();
+        let target = root.join("real.md");
+        fs::write(&target, "x").unwrap();
+        let link = root.join("link.md");
+        symlink(&target, &link).unwrap();
+        assert_eq!(opened_access(&link, true), OpenedAccess::File(target));
     }
 
     #[test]

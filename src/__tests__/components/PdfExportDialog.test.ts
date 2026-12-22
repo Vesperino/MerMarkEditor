@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import PdfExportDialog from '../../components/PdfExportDialog.vue';
 
@@ -119,5 +119,23 @@ describe('PdfExportDialog orientation', () => {
     localStorage.setItem('mermark.pdfSettings', JSON.stringify({ orientation: 'landscape' }));
     const wrapper = mount(PdfExportDialog, { props: { contentHtml: CONTENT_HTML } });
     expect((wrapper.find('[data-testid="pdf-orientation"]').element as HTMLSelectElement).value).toBe('landscape');
+  });
+});
+
+describe('PdfExportDialog orientation per platform', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(['Win32', 'Linux x86_64'])('shows the orientation control on %s', platform => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+    const wrapper = mount(PdfExportDialog, { props: { contentHtml: CONTENT_HTML } });
+    expect(wrapper.find('[data-testid="pdf-orientation"]').exists()).toBe(true);
+  });
+
+  it('hides the orientation control on macOS even with a saved landscape choice', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
+    localStorage.setItem('mermark.pdfSettings', JSON.stringify({ orientation: 'landscape' }));
+    const wrapper = mount(PdfExportDialog, { props: { contentHtml: CONTENT_HTML } });
+    expect(wrapper.find('[data-testid="pdf-orientation"]').exists()).toBe(false);
   });
 });

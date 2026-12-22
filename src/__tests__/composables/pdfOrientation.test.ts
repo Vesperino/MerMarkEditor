@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const invoke = vi.fn(async () => undefined);
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => (invoke as (...a: unknown[]) => unknown)(...args) }));
@@ -14,6 +14,8 @@ import {
   savePdfSettings,
   printDocument,
   pageSizeCss,
+  pageOrientation,
+  isPageOrientationSupported,
   PDF_SETTINGS_DEFAULTS,
   PDF_SETTINGS_STORAGE_KEY,
   type PdfSettings,
@@ -78,6 +80,37 @@ describe('PDF page orientation', () => {
   it('never sends an unknown orientation', async () => {
     await printDocument('<html></html>', settings({ orientation: 'diagonal' as never }), {});
     expect(invoke).toHaveBeenCalledWith('print_document', expect.objectContaining({ orientation: 'portrait' }));
+  });
+});
+
+describe('PDF page orientation per platform', () => {
+  afterEach(() => vi.restoreAllMocks());
+  const onPlatform = (platform: string) => vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+
+  it.each(['Win32', 'Linux x86_64'])('is offered and honoured on %s', async platform => {
+    onPlatform(platform);
+    expect(isPageOrientationSupported()).toBe(true);
+    expect(pageOrientation({ orientation: 'landscape' })).toBe('landscape');
+    expect(buildPrintDocument('<p>x</p>', settings({ orientation: 'landscape' }), '')).toMatch(/@page \{\s*size: A4 landscape;/);
+    await printDocument('<html></html>', settings({ orientation: 'landscape' }), {});
+    expect(invoke).toHaveBeenCalledWith('print_document', expect.objectContaining({ orientation: 'landscape' }));
+  });
+
+  it.each(['MacIntel', 'MacARM'])('is not offered and always portrait on %s, even when saved as landscape', async platform => {
+    onPlatform(platform);
+    expect(isPageOrientationSupported()).toBe(false);
+    expect(pageOrientation({ orientation: 'landscape' })).toBe('portrait');
+    const html = buildPrintDocument('<p>x</p>', settings({ orientation: 'landscape' }), '');
+    expect(html).toMatch(/@page \{\s*size: A4;/);
+    expect(html).not.toContain('landscape');
+    await printDocument('<html></html>', settings({ pageSize: 'A3', orientation: 'landscape' }), {});
+    expect(invoke).toHaveBeenCalledWith('print_document', { html: '<html>paged</html>', pageSize: 'A3', orientation: 'portrait' });
+  });
+
+  it('keeps a saved landscape choice in storage on macOS', () => {
+    onPlatform('MacIntel');
+    localStorage.setItem(PDF_SETTINGS_STORAGE_KEY, JSON.stringify(settings({ orientation: 'landscape' })));
+    expect(loadPdfSettings().orientation).toBe('landscape');
   });
 });
 
