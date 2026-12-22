@@ -282,6 +282,37 @@ jobs:
             exit 1
           fi
 
+  # A .flatpak file for the release, built from source with flatpak/build-bundle.sh.
+  # It is optional: no job needs this one, and its failure leaves the release as it is.
+  build-flatpak:
+    needs: create-release
+    if: needs.create-release.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Pull latest changes
+        run: git pull origin master
+
+      - name: Install Flatpak tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+
+      - name: Build the bundle
+        run: bash flatpak/build-bundle.sh --work-dir "$RUNNER_TEMP/flatpak" --output-dir "$RUNNER_TEMP/bundle"
+
+      - name: Upload the bundle to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.create-release.outputs.version }}
+        run: gh release upload "v$VERSION" "$RUNNER_TEMP/bundle/MerMark.Editor_${VERSION}_x86_64.flatpak" --clobber
+
   verify-macos-updater:
     needs: [create-release, build-tauri]
     # Run even when another platform leg failed (the release is already public), but not
