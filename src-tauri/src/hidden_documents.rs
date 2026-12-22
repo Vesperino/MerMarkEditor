@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::Manager;
@@ -233,7 +233,17 @@ fn is_editor_document(path: &Path) -> bool {
 }
 
 fn write_document(path: &Path, content: &[u8], replace: bool) -> io::Result<()> {
-    let mut temporary = tempfile::NamedTempFile::new_in(parent_directory(path)?)?;
+    let directory = parent_directory(path)?;
+    let mut temporary = if replace {
+        // The original file supplies the permissions below.
+        tempfile::NamedTempFile::new_in(directory)?
+    } else {
+        // A new document gets what any new file gets: the kernel applies the
+        // umask to this mode when it creates the file.
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o666))
+            .tempfile_in(directory)?
+    };
     if replace {
         copy_metadata(&File::open(path)?, temporary.as_file())?;
     }
@@ -290,8 +300,6 @@ fn persist(temporary: tempfile::NamedTempFile, path: &Path, replace: bool) -> io
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
-    #[cfg(target_os = "macos")]
-    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn atomic_save_replaces_only_the_document() {
@@ -337,6 +345,32 @@ mod tests {
             libc::fgetxattr(saved.as_raw_fd(), name.as_ptr(), data.as_mut_ptr().cast(), data.len(), 0, 0)
         }, value.len() as isize);
         assert_eq!(&data, value);
+    }
+
+    #[test]
+    fn a_new_document_gets_the_permissions_of_any_new_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let ordinary = directory.path().join("ordinary.md");
+        let saved = directory.path().join("saved.md");
+        fs::write(&ordinary, "text").unwrap();
+
+        write_document(&saved, b"text", false).unwrap();
+
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(&saved), mode(&ordinary));
+    }
+
+    #[test]
+    fn overwriting_a_document_keeps_its_permissions() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("shared.md");
+        fs::write(&path, "before").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+        write_document(&path, b"after", true).unwrap();
+
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o7777, 0o640);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after");
     }
 
     #[test]
