@@ -283,7 +283,7 @@ const zhCN: Translations = {
   checkForUpdates: '检查更新',
   checkingForUpdates: '正在检查...',
   upToDate: '已是最新版本',
-  flatpakUpdatesNote: 'Flatpak 版本由 Flathub 或软件中心负责更新。',
+  flatpakUpdatesNote: '此 Flatpak 版本不会自行更新。如需更新，请从发布页面下载新版 .flatpak 文件并安装。',
   downloadPortable: '下载 ZIP',
   portableUpdateNote: '便携版需要手动更新：下载新的 ZIP 并替换其文件夹中的文件。',
 

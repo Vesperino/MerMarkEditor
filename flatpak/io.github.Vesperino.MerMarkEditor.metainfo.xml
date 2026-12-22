@@ -100,16 +100,18 @@
   </screenshots>
 
   <releases>
-    <release version="0.8.9" date="2026-12-21">
+    <release version="0.8.9" date="2026-12-22">
       <url type="details">https://github.com/Vesperino/MerMarkEditor/releases/tag/v0.8.9</url>
       <description>
-        <p>Stronger document rendering and file safety, web image controls, and table of contents improvements.</p>
+        <p>Security hardening, a web image setting, table of contents and PDF export improvements, and fixes.</p>
         <ul>
           <li>New setting to control loading remote web images, with placeholders when disabled</li>
           <li>Choose the left or right side for the table of contents panel and switch easily to the classic side panel</li>
           <li>Custom HTML anchor links now scroll to their targets</li>
           <li>Improved support for opening and saving hidden (dot-prefixed) Markdown files on Linux</li>
-          <li>Stronger content security policy, safer diagram and release notes rendering, and atomic file saving</li>
+          <li>Choose portrait or landscape pages for PDF export, with landscape printing fixed on Linux</li>
+          <li>Mermaid diagrams are now drawn in exported and presented Marp slides</li>
+          <li>Security hardening across the app</li>
         </ul>
       </description>
     </release>

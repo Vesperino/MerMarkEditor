@@ -6,14 +6,21 @@ sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
   - org.freedesktop.Sdk.Extension.node24
 command: mdreader
+# Keep this list as narrow as possible; the reasons are spelled out in README.md, "Permissions".
 finish-args:
+  # Window on Wayland sessions
   - --socket=wayland
+  # Window on X11 sessions only
   - --socket=fallback-x11
+  # Shared memory that X11 rendering needs
   - --share=ipc
+  # GPU rendering in WebKitGTK
   - --device=dri
-  # AI assistant: Ollama / OpenAI-compatible servers and remote models
+  # AI assistant requests to Ollama (also on localhost) and OpenAI-compatible servers,
+  # web images in documents and web fonts of slide themes
   - --share=network
-  # Workspaces anywhere in home, saving next to the opened file and watching it for external changes
+  # Paths the app opens by itself: command line, restored tabs, workspaces, images next
+  # to the document, temp file + rename when saving, file watching
   - --filesystem=home
 
 build-options:
