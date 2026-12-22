@@ -421,6 +421,8 @@ const parseTextTable = (text: string): string | null => {
 const props = withDefaults(defineProps<{
   modelValue?: string;
   filePath?: string | null;
+  /** Identifies the shown document: showing another one is not a reload of the same document. */
+  documentId?: string;
   editable?: boolean;
   documentStyle?: ResolvedDocumentStyle;
   preview?: boolean;
@@ -635,10 +637,15 @@ setTimeout(() => {
   settingContentCount = Math.max(0, settingContentCount - 1);
 }, 300);
 
+let loadedDocumentId = props.documentId;
+
 watch(
   () => props.modelValue,
   async (newValue) => {
     if (editor.value && newValue !== editor.value.getHTML()) {
+      // Showing another document keeps whatever unsaved state that document already has.
+      const documentChanged = props.documentId !== loadedDocumentId;
+      loadedDocumentId = props.documentId;
       settingContentCount++;
       editor.value.commands.setContent(normalizeVisualHtml(newValue || ""), { parseOptions: VISUAL_PARSE_OPTIONS });
       lastSavedHtml = editor.value.getHTML();
@@ -661,7 +668,7 @@ watch(
       }
       setTimeout(() => {
         settingContentCount = Math.max(0, settingContentCount - 1);
-        emit("update:hasChanges", false);
+        if (!documentChanged) emit("update:hasChanges", false);
       }, 200);
     }
   }
