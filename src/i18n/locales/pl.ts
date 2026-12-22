@@ -283,7 +283,7 @@ const pl: Translations = {
   checkForUpdates: 'Sprawdź aktualizacje',
   checkingForUpdates: 'Sprawdzam...',
   upToDate: 'Masz najnowszą wersję',
-  flatpakUpdatesNote: 'Ta wersja Flatpak nie aktualizuje się sama. Zaktualizuj ją w centrum oprogramowania albo zainstaluj nowszy plik .flatpak ze strony wydań.',
+  flatpakUpdatesNote: 'Ta wersja Flatpak nie aktualizuje się sama. Aby ją zaktualizować, zainstaluj nowszy plik .flatpak ze strony wydań.',
   downloadPortable: 'Pobierz ZIP',
   portableUpdateNote: 'Wersję przenośną aktualizujesz ręcznie: pobierz nowy ZIP i podmień pliki w jej folderze.',
 

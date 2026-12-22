@@ -283,7 +283,7 @@ const en: Translations = {
   checkForUpdates: 'Check for updates',
   checkingForUpdates: 'Checking...',
   upToDate: "You're up to date",
-  flatpakUpdatesNote: 'This Flatpak build does not update itself. Update it through your software center, or install the newer .flatpak file from the releases page.',
+  flatpakUpdatesNote: 'This Flatpak build does not update itself. To update, install the newer .flatpak file from the releases page.',
   downloadPortable: 'Download ZIP',
   portableUpdateNote: 'This portable copy updates by hand: download the new ZIP and replace the files in its folder.',
 
