@@ -59,6 +59,17 @@ describe('Source editing commands', () => {
 });
 
 describe('document replacements', () => {
+  it('replaces both spellings of Hangul without changing adjacent text', () => {
+    const source = `![${'서울'.normalize('NFD')}](서울.png)`;
+    const view = code(source);
+    try {
+      replaceDocumentMatches(findLiteralMatches(source, '서울'), 'Busan', view, null);
+      expect(view.state.doc.toString()).toBe('![Busan](Busan.png)');
+      undo(view);
+      expect(view.state.doc.toString()).toBe(source);
+    } finally { view.destroy(); }
+  });
+
   it('replaces every source match in one undo step, using literal replacement text', () => {
     const view = code('one two ONE');
     try {
