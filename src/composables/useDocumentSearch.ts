@@ -1,3 +1,4 @@
+/// <reference lib="es2022.intl" />
 import { ref, type Ref } from 'vue';
 
 export type DocumentSearchMode = 'visual' | 'code';
@@ -49,24 +50,59 @@ export interface UseDocumentSearchReturn {
   previous: () => void;
 }
 
+// Both editors and Replace need UTF-16 boundaries in the original document.
+// One NFC syllable can span several code units there (e.g. Hangul jamo).
+function originalOffsets(text: string, normalized: string): Int32Array {
+  const offsets = new Int32Array(normalized.length + 1);
+  const segments = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text);
+  let offset = 0;
+  let original = 0;
+  while (original < text.length) {
+    // Most of a document containing a decomposed filename is already NFC.
+    if (text[original] === normalized[offset]) {
+      original++;
+      offset++;
+      offsets[offset] = original;
+      continue;
+    }
+
+    const { segment, index } = segments.containing(original)!;
+    // The first difference may be a combining mark inside the grapheme.
+    offset -= original - index;
+    const size = segment.toLocaleLowerCase().normalize('NFC').length;
+    // Reordered or expanded characters have no safe internal replacement boundary.
+    offsets.fill(-1, offset + 1, offset + size);
+    offset += size;
+    original = index + segment.length;
+    offsets[offset] = original;
+  }
+  return offsets;
+}
+
 export function findLiteralMatches(text: string, query: string): DocumentSearchMatch[] {
   if (!query) return [];
 
-  const source = text.toLocaleLowerCase();
-  const needle = query.toLocaleLowerCase();
+  const lower = text.toLocaleLowerCase();
+  const source = lower.normalize('NFC');
+  const needle = query.toLocaleLowerCase().normalize('NFC');
   const matches: DocumentSearchMatch[] = [];
-  let offset = 0;
+  let found = source.indexOf(needle);
+  if (found < 0) return matches;
 
-  while (offset <= source.length - needle.length) {
-    const found = source.indexOf(needle, offset);
-    if (found === -1) break;
-    matches.push({
-      id: `${found}:${found + needle.length}`,
-      index: matches.length,
-      start: found,
-      end: found + needle.length,
-    });
-    offset = found + Math.max(needle.length, 1);
+  // Reuse the lowercased text when it preserves the original positions.
+  const aligned = lower.length === text.length ? lower : text;
+  const offsets = source === aligned ? null : originalOffsets(aligned, source);
+
+  while (found !== -1) {
+    const next = found + needle.length;
+    const start = offsets?.[found] ?? found;
+    const end = offsets?.[next] ?? next;
+    if (start !== -1 && end !== -1) {
+      matches.push({ id: `${start}:${end}`, index: matches.length, start, end });
+      found = source.indexOf(needle, next);
+    } else {
+      found = source.indexOf(needle, found + 1);
+    }
   }
 
   return matches;

@@ -15,6 +15,38 @@ describe('useDocumentSearch', () => {
     expect(findLiteralMatches('Alpha', '')).toEqual([]);
   });
 
+  it('finds composed and decomposed Hangul at their original UTF-16 offsets', () => {
+    const decomposed = '서울'.normalize('NFD');
+    const text = `📷${decomposed}서울!`;
+
+    for (const query of ['서울', decomposed]) {
+      expect(findLiteralMatches(text, query)).toEqual([
+        { id: '2:7', index: 0, start: 2, end: 7 },
+        { id: '7:9', index: 1, start: 7, end: 9 },
+      ]);
+    }
+  });
+
+  it('matches a split final consonant without finding a partial syllable', () => {
+    const text = '가\u11a8'; // 각
+    expect(findLiteralMatches(text, '각')).toMatchObject([{ start: 0, end: 2 }]);
+    expect(findLiteralMatches(text, '가')).toEqual([]);
+  });
+
+  it('keeps literal, case-insensitive ranges after earlier length changes', () => {
+    const text = `İ ${'한'.normalize('NFD')} Cafe\u0301 [A.]`;
+    expect(findLiteralMatches(text, 'CAFÉ [a.]')).toMatchObject([
+      { start: text.indexOf('C'), end: text.length },
+    ]);
+    expect(findLiteralMatches(text, 'cafe')).toEqual([]);
+  });
+
+  it('never returns a replacement range inside a reordered grapheme', () => {
+    const text = 'x\u0315\u0300';
+    expect(findLiteralMatches(text, '\u0300')).toEqual([]);
+    expect(findLiteralMatches(text, text.normalize('NFC'))).toMatchObject([{ start: 0, end: 3 }]);
+  });
+
   it('cycles forward and backward through code matches', async () => {
     const focused: DocumentSearchMatch[] = [];
     const search = useDocumentSearch({
@@ -73,5 +105,27 @@ describe('useDocumentSearch', () => {
 
     search.next();
     expect(applyVisualHighlights).toHaveBeenLastCalledWith(expect.any(Array), 1);
+  });
+
+  it('highlights the entire original Hangul range in the visual editor', async () => {
+    const applyVisualHighlights = vi.fn();
+    const search = useDocumentSearch({
+      getMode: () => 'visual',
+      getCodeText: () => '',
+      getVisualTextAndMap: () => ({
+        text: `x\n${'서울'.normalize('NFD')}!`,
+        positions: [1, null, 4, 5, 6, 7, 8, 9],
+      }),
+      focusCodeMatch: vi.fn(),
+      focusVisualMatch: vi.fn(),
+      applyVisualHighlights,
+      clearVisualHighlights: vi.fn(),
+    });
+
+    await search.open('서울');
+
+    expect(applyVisualHighlights).toHaveBeenCalledWith([
+      { id: '2:7', index: 0, start: 2, end: 7, from: 4, to: 9 },
+    ], 0);
   });
 });
