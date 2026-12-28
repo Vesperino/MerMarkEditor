@@ -2175,7 +2175,7 @@ const appCommands = useAppCommands({
   editor: editorInstance,
   context: () => ({
     codeView: codeView.value, splitEditor: splitEditorActive.value, splitView: isSplitActive.value,
-    hasDocument: !!activeTab.value.id, imageTab: !!activeTab.value.image, canDiff: canShowDiff.value, canCompare: canCompareTabs.value,
+    hasDocument: !!activeTab.value.id, hasFilePath: !!activeTab.value.filePath, imageTab: !!activeTab.value.image, canDiff: canShowDiff.value, canCompare: canCompareTabs.value,
     diff: showDiffPreview.value, toc: outlineActive.value, outlineAvailable: outlineAvailable.value, ai: aiPanelOpen.value,
     marp: isMarp.value, marpPreview: showMarpPreview.value,
     modal: !!pickerMode.value || showWorkspaceQuickSwitcher.value || !!tmpRecovery.value || showSettingsModal.value || showShortcutsModal.value || showNewFileModal.value ||
@@ -2189,6 +2189,12 @@ const appCommands = useAppCommands({
     'open-workspace': handleOpenWorkspaceFromToolbar, 'open-recent': openFileWithCrossWindowCheck,
     'open-recent-workspace': handleOpenRecentWorkspaceFromToolbar,
     'save-file': saveFile, 'save-file-as': saveFileAs, 'reload-file': manualReload,
+    'copy-path': async () => {
+      const filePath = activeTab.value.filePath;
+      if (!filePath) return;
+      try { await navigator.clipboard.writeText(filePath); }
+      catch (e) { console.error('copy path:', e); }
+    },
     'export-pdf': openPdfDialog, 'export-docx': exportDocx, 'present-marp': openMarpDialog,
     'close-tab': () => { if (activeTabId.value) return handleCloseTabRequest(activePaneId.value, activeTabId.value); },
     'find': openDocumentSearch, 'find-next': () => navigateSearch(false), 'find-previous': () => navigateSearch(true),
