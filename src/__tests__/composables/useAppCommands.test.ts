@@ -141,4 +141,42 @@ describe('command dispatch', () => {
     }
   });
 
+  it('enables copy-path only when the active tab has a file path and no modal is open', async () => {
+    const state = reactive({ ...context(), hasFilePath: false, imageTab: false });
+    const copyPath = vi.fn();
+    let commands!: ReturnType<typeof useAppCommands>;
+    const wrapper = mount(defineComponent({ setup() {
+      commands = useAppCommands({
+        editor: shallowRef(null),
+        context: () => state,
+        actions: { 'copy-path': copyPath },
+      });
+      return () => h('div');
+    } }));
+    try {
+      expect(commands.all.value.get('copy-path')?.accelerator).toBeUndefined();
+      expect(commands.enabled('copy-path')).toBe(false);
+      await commands.execute('copy-path');
+      expect(copyPath).not.toHaveBeenCalled();
+
+      state.hasFilePath = true;
+      expect(commands.enabled('copy-path')).toBe(true);
+      await commands.execute('copy-path');
+      expect(copyPath).toHaveBeenCalledTimes(1);
+
+      state.imageTab = true;
+      expect(commands.enabled('copy-path')).toBe(true);
+      await commands.execute('copy-path');
+      expect(copyPath).toHaveBeenCalledTimes(2);
+
+      state.modal = true;
+      expect(commands.enabled('copy-path')).toBe(false);
+      state.modal = false;
+      state.hasDocument = false;
+      expect(commands.enabled('copy-path')).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
 });

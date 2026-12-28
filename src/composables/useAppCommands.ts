@@ -24,6 +24,7 @@ export interface AppCommand {
 export interface CommandMenu { id?: string; label: string; items: (AppCommand | CommandMenu)[] }
 export interface CommandContext {
   codeView: boolean; splitEditor: boolean; splitView: boolean; hasDocument: boolean;
+  hasFilePath?: boolean;
   imageTab?: boolean;
   canDiff: boolean; canCompare: boolean; diff: boolean; toc: boolean; ai: boolean;
   outlineAvailable?: boolean;
@@ -173,6 +174,7 @@ export function useAppCommands(options: {
         command('save-file', tr.save, undefined, doc, 'CmdOrCtrl+S'),
         command('save-file-as', tr.saveAs, undefined, doc, 'CmdOrCtrl+Shift+S'),
         command('reload-file', l.reload, undefined, doc, 'CmdOrCtrl+R'),
+        command('copy-path', tr.workspaceContextCopyPath, undefined, tab && !!c.hasFilePath),
         command('print', `${l.print}…`, invoke('export-pdf'), doc, 'CmdOrCtrl+P'),
         command('export-pdf', `${tr.exportPdf}…`, undefined, doc),
         command('export-docx', `${tr.exportDocx}…`, undefined, doc),
