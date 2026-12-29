@@ -175,14 +175,15 @@ export function useFileOperations(options: UseFileOperationsOptions): UseFileOpe
 
     const activeIdx = findActiveTabIndex();
     if (isActiveTabEmpty() && activeIdx !== -1) {
-      tabs.value[activeIdx].filePath = filePath;
-      tabs.value[activeIdx].fileName = fileName;
-      tabs.value[activeIdx].content = htmlContent;
-      tabs.value[activeIdx].hasChanges = false;
-      tabs.value[activeIdx].originalMarkdown = fileContent;
-      tabs.value[activeIdx].sourceMarkdown = fileContent;
-      tabs.value[activeIdx].largeFile = isLarge || undefined;
-      tabs.value[activeIdx].pendingMarkdown = isLarge ? fileContent : undefined;
+      // Reuse the tab slot, but not an untitled document's redo stack. Both
+      // documents can be empty even after the user has typed and undone text.
+      tabs.value[activeIdx] = {
+        ...tabs.value[activeIdx],
+        filePath, fileName, content: htmlContent, hasChanges: false,
+        originalMarkdown: fileContent, sourceMarkdown: fileContent,
+        largeFile: isLarge || undefined,
+        pendingMarkdown: isLarge ? fileContent : undefined,
+      };
       if (!isLarge) setEditorContent(htmlContent);
     } else {
       const newTabId = createNewTab(filePath, htmlContent, fileName);

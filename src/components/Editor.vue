@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useEditor, EditorContent } from "@tiptap/vue-3";
+import { createTabHistory, documentLoad, TabHistory } from '../extensions/TabHistory';
+import type { Tab } from '../composables/useTabs';
 import { StarterKit } from "@tiptap/starter-kit";
 import { Link as TiptapLink } from "@tiptap/extension-link";
 import { isAllowedMarkdownLink } from '../utils/markdown-link';
@@ -91,16 +93,14 @@ import { editorSelectionMenuKey } from "../composables/useNativeSelectionMenu";
 import ImagePreview from "./ImagePreview.vue";
 import EditorGutter from "./EditorGutter.vue";
 
-// Guards against false hasChanges during programmatic content updates.
-// Starts at 1 to cover initial editor creation; released after 300ms.
-let settingContentCount = 1;
+const tabHistory = createTabHistory();
 
 // Prevents concurrent image resolution calls (race condition between onUpdate's
 // requestAnimationFrame and watch handler's resolveEditorImages).
 let imageResolutionInProgress = false;
 
 // HTML snapshot from last file open/save — used to detect real changes (e.g. after undo).
-let lastSavedHtml = '';
+let lastSavedHtml: string | null = null;
 import { MermaidExtension } from "../extensions/MermaidExtension";
 import { KatexBlockExtension, KatexInlineExtension } from "../extensions/KatexExtension";
 import 'katex/dist/katex.min.css';
@@ -421,8 +421,7 @@ const parseTextTable = (text: string): string | null => {
 const props = withDefaults(defineProps<{
   modelValue?: string;
   filePath?: string | null;
-  /** Identifies the shown document: showing another one is not a reload of the same document. */
-  documentId?: string;
+  tab?: Tab;
   editable?: boolean;
   documentStyle?: ResolvedDocumentStyle;
   preview?: boolean;
@@ -477,7 +476,9 @@ const editor = useEditor({
   // Without this, images wouldn't display after code→visual switch (Editor recreated).
   onCreate: ({ editor: ed }) => {
     registerVisualSchema(ed.schema);
-    rememberEditorOutput(ed.getHTML());
+    const html = ed.getHTML();
+    rememberEditorOutput(html);
+    if (!props.tab?.hasChanges) lastSavedHtml = html;
     nextTick(() => {
       const editorEl = editorContainerRef.value?.querySelector('.ProseMirror');
       if (!editorEl) return;
@@ -497,7 +498,9 @@ const editor = useEditor({
     });
   },
   extensions: [
+    TabHistory,
     StarterKit.configure({
+      undoRedo: false,
       codeBlock: false,
       heading: false, // Disable default heading, use HeadingWithId instead
       listKeymap: false, // Disable built-in, use custom ListKeymap below
@@ -553,13 +556,12 @@ const editor = useEditor({
       limit: null,
     }),
   ],
-  onUpdate: ({ editor: ed }) => {
+  onUpdate: ({ editor: ed, transaction }) => {
+    if (transaction.getMeta(documentLoad)) return;
     const html = ed.getHTML();
     rememberEditorOutput(html);
     emit("update:modelValue", html);
-    if (settingContentCount === 0) {
-      emit("update:hasChanges", html !== lastSavedHtml);
-    }
+    emit("update:hasChanges", html !== lastSavedHtml);
     footnotes.consumePendingInsert(ed);
     // Defer image resolution to next frame to avoid conflicting with ProseMirror's
     // current update cycle. Stop the DOM observer so blob URL changes don't get
@@ -631,25 +633,20 @@ const editor = useEditor({
   },
 });
 
-lastSavedHtml = props.modelValue || `<p>${t.value.placeholder}</p>`;
-
-setTimeout(() => {
-  settingContentCount = Math.max(0, settingContentCount - 1);
-}, 300);
-
-let loadedDocumentId = props.documentId;
-
 watch(
-  () => props.modelValue,
-  async (newValue) => {
-    if (editor.value && newValue !== editor.value.getHTML()) {
-      // Showing another document keeps whatever unsaved state that document already has.
-      const documentChanged = props.documentId !== loadedDocumentId;
-      loadedDocumentId = props.documentId;
-      settingContentCount++;
-      editor.value.commands.setContent(normalizeVisualHtml(newValue || ""), { parseOptions: VISUAL_PARSE_OPTIONS });
-      lastSavedHtml = editor.value.getHTML();
-      rememberEditorOutput(lastSavedHtml);
+  [() => props.tab, () => props.modelValue],
+  async ([tab, value], [previousTab]) => {
+    const ed = editor.value;
+    if (!ed) return;
+    const switched = tab !== previousTab;
+    const currentHtml = ed.getHTML();
+    if (switched || value !== currentHtml) {
+      if (switched && previousTab) tabHistory.leave(previousTab, ed.state, currentHtml, lastSavedHtml);
+      const saved = tabHistory.load(ed, tab, value ?? '');
+      const html = ed.getHTML();
+      lastSavedHtml = switched && tab?.hasChanges ? saved : html;
+      rememberEditorOutput(html);
+      if (!switched) emit("update:hasChanges", false);
       await nextTick();
       // Resolve local image paths to blob URLs.
       // Stop ProseMirror's DOM observer so blob URLs don't get synced into the model.
@@ -666,13 +663,14 @@ watch(
           imageResolutionInProgress = false;
         }
       }
-      setTimeout(() => {
-        settingContentCount = Math.max(0, settingContentCount - 1);
-        if (!documentChanged) emit("update:hasChanges", false);
-      }, 200);
     }
   }
 );
+
+// A successful save moves the clean point without clearing undo or redo.
+watch(() => props.tab?.hasChanges, dirty => {
+  if (dirty === false && editor.value) lastSavedHtml = editor.value.getHTML();
+});
 
 watch(
   () => props.editable,

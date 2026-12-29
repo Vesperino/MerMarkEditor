@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Compartment, EditorState } from '@codemirror/state';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { EditorView, drawSelection, keymap, lineNumbers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { useEditorZoom } from '../composables/useEditorZoom';
 import { useSettings } from '../composables/useSettings';
+import type { Tab } from '../composables/useTabs';
 import type { CodeEditorHandle } from '../types/code-editor';
 import { editorSelectionMenuKey } from '../composables/useNativeSelectionMenu';
 
-const props = defineProps<{ modelValue: string }>();
+const props = defineProps<{ modelValue: string; tab?: Tab }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
 const { zoomScale } = useEditorZoom();
@@ -21,7 +22,7 @@ const hostRef = ref<HTMLDivElement | null>(null);
 const wrapConfig = new Compartment();
 const gutterConfig = new Compartment();
 let view: EditorView | null = null;
-let applyingExternalValue = false;
+const histories = new WeakMap<Tab, { value: string; state: EditorState }>();
 let lastSyncedValue = props.modelValue;
 let highlightedLine: HTMLElement | null = null;
 let highlightTimer: number | null = null;
@@ -144,65 +145,88 @@ const editor: CodeEditorHandle = {
 
 defineExpose({ editor });
 
+const extensions = [
+  history(),
+  EditorState.allowMultipleSelections.of(true),
+  // Without it only the main range of a multi-selection (Ctrl+D) is visible.
+  drawSelection(),
+  markdown(),
+  syntaxHighlighting(markdownHighlightStyle),
+  keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
+  EditorView.updateListener.of((update) => {
+    if (update.docChanged) {
+      lastSyncedValue = update.state.doc.toString();
+      emit('update:modelValue', lastSyncedValue);
+    }
+  }),
+  EditorView.theme({
+    '&': { height: '100%', backgroundColor: 'var(--code-editor-bg)', color: 'var(--code-editor-text)' },
+    '.cm-scroller': {
+      overflow: 'auto',
+      fontFamily: 'var(--code-font-family, "Fira Code", "Consolas", "Monaco", monospace)',
+      fontSize: 'var(--code-font-size, 14px)',
+      lineHeight: '1.6',
+    },
+    '.cm-content': { minHeight: '100%', padding: '24px 0', caretColor: 'var(--code-editor-text)' },
+    '.cm-line': { padding: '0 24px' },
+    '.cm-gutters': {
+      backgroundColor: 'var(--code-editor-bg)',
+      color: 'var(--code-editor-gutter-text, var(--text-secondary, #888))',
+      border: 'none',
+      borderRadius: '8px 0 0 8px',
+      minWidth: '3em',
+      opacity: '0.6',
+      fontFamily: 'var(--code-font-family, "Fira Code", "Consolas", "Monaco", monospace)',
+      fontSize: 'var(--code-font-size, 14px)',
+    },
+    '.cm-lineNumbers .cm-gutterElement': { padding: '0 0.5em 0 0.75em', minWidth: '3em' },
+    '&.cm-focused': { outline: 'none', boxShadow: '0 0 0 2px var(--focus-ring-alpha)' },
+    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--code-editor-text)' },
+    '.cm-selectionBackground': { backgroundColor: 'rgba(59, 130, 246, 0.2)' },
+    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'rgba(59, 130, 246, 0.35)' },
+  }),
+];
+
+function createState(doc: string) {
+  return EditorState.create({
+    doc,
+    extensions: [
+      extensions,
+      wrapConfig.of(settings.value.codeWordWrap ? EditorView.lineWrapping : []),
+      gutterConfig.of(settings.value.showLineNumbers ? lineNumbers() : []),
+    ],
+  });
+}
+
 onMounted(() => {
   if (!hostRef.value) return;
-  view = new EditorView({
-    parent: hostRef.value,
-    state: EditorState.create({
-      doc: props.modelValue,
-      extensions: [
-        history(),
-        EditorState.allowMultipleSelections.of(true),
-        // Without it only the main range of a multi-selection (Ctrl+D) is visible.
-        drawSelection(),
-        markdown(),
-        syntaxHighlighting(markdownHighlightStyle),
-        keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
-        wrapConfig.of(settings.value.codeWordWrap ? EditorView.lineWrapping : []),
-        gutterConfig.of(settings.value.showLineNumbers ? lineNumbers() : []),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged && !applyingExternalValue) {
-            lastSyncedValue = update.state.doc.toString();
-            emit('update:modelValue', lastSyncedValue);
-          }
-        }),
-        EditorView.theme({
-          '&': { height: '100%', backgroundColor: 'var(--code-editor-bg)', color: 'var(--code-editor-text)' },
-          '.cm-scroller': {
-            overflow: 'auto',
-            fontFamily: 'var(--code-font-family, "Fira Code", "Consolas", "Monaco", monospace)',
-            fontSize: 'var(--code-font-size, 14px)',
-            lineHeight: '1.6',
-          },
-          '.cm-content': { minHeight: '100%', padding: '24px 0', caretColor: 'var(--code-editor-text)' },
-          '.cm-line': { padding: '0 24px' },
-          '.cm-gutters': {
-            backgroundColor: 'var(--code-editor-bg)',
-            color: 'var(--code-editor-gutter-text, var(--text-secondary, #888))',
-            border: 'none',
-            borderRadius: '8px 0 0 8px',
-            minWidth: '3em',
-            opacity: '0.6',
-            fontFamily: 'var(--code-font-family, "Fira Code", "Consolas", "Monaco", monospace)',
-            fontSize: 'var(--code-font-size, 14px)',
-          },
-          '.cm-lineNumbers .cm-gutterElement': { padding: '0 0.5em 0 0.75em', minWidth: '3em' },
-          '&.cm-focused': { outline: 'none', boxShadow: '0 0 0 2px var(--focus-ring-alpha)' },
-          '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--code-editor-text)' },
-          '.cm-selectionBackground': { backgroundColor: 'rgba(59, 130, 246, 0.2)' },
-          '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'rgba(59, 130, 246, 0.35)' },
-        }),
-      ],
-    }),
-  });
+  view = new EditorView({ parent: hostRef.value, state: createState(props.modelValue) });
 });
 
-watch(() => props.modelValue, (value) => {
-  if (!view || value === lastSyncedValue) return;
-  applyingExternalValue = true;
-  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+watch([() => props.tab, () => props.modelValue], ([tab, value], [previousTab]) => {
+  if (!view || (tab === previousTab && value === lastSyncedValue)) return;
+  const { state } = view;
+  if (previousTab && previousTab !== tab && (undoDepth(state) || redoDepth(state))) {
+    histories.set(previousTab, { value: lastSyncedValue, state });
+  }
+  const cached = tab && histories.get(tab);
+  if (tab) histories.delete(tab);
+  clearSelectionHighlight();
   lastSyncedValue = value;
-  applyingExternalValue = false;
+  // Reuse the view and its scroll listeners. A full-document edit would put
+  // the outgoing tab in the incoming tab's undo stack.
+  if (cached?.value === value) {
+    // The user may have changed editor preferences while this tab was hidden.
+    view.setState(cached.state.update({
+      annotations: isolateHistory.of('full'),
+      effects: [
+        wrapConfig.reconfigure(wrapConfig.get(state)!),
+        gutterConfig.reconfigure(gutterConfig.get(state)!),
+      ],
+    }).state);
+  } else {
+    view.setState(createState(value));
+  }
 });
 
 watch(zoomScale, () => view?.requestMeasure(), { flush: 'post' });

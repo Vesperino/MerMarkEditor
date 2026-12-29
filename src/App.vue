@@ -2323,6 +2323,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
         <div class="split-editor-panes">
           <div class="split-editor-code">
             <CodeEditor
+              :tab="activeTab"
               :model-value="splitMarkdownSource"
               @update:model-value="handleSplitMarkdownInput"
             />
@@ -2352,6 +2353,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
         <div class="large-editor-body">
           <div id="toc-slot-left" class="toc-slot" />
           <LazyMarkdownPreview
+            :key="activeTabId"
             ref="lazyMarkdownEditorRef"
             :markdown="activeTab?.pendingMarkdown ?? ''"
             :file-path="activeTab?.filePath ?? null"
@@ -2422,6 +2424,7 @@ provide(editorSelectionMenuKey, useNativeSelectionMenu(appCommands, editorInstan
           />
           <CodeEditor
             ref="codeEditorComponentRef"
+            :tab="activeTab"
             v-model="codeContent"
             @update:model-value="onCodeContentUpdate"
           />
